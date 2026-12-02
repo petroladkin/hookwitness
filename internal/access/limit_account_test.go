@@ -1,6 +1,8 @@
 package access
 
 import (
+	"fmt"
+	"math/rand"
 	"testing"
 	"time"
 )
@@ -122,5 +124,99 @@ func TestLimiterAC3MixedAccounts(t *testing.T) {
 				t.Fatal("still limited after the window slid")
 			}
 		})
+	}
+}
+
+// Generated inputs, from a seeded source whose seed is logged.
+
+func seeded(t *testing.T) *rand.Rand {
+	t.Helper()
+	seed := time.Now().UnixNano()
+	t.Logf("seed %d", seed)
+	return rand.New(rand.NewSource(seed))
+}
+
+func genName(r *rand.Rand) string { return fmt.Sprintf("u%08x", r.Uint32()) }
+
+func genV4(r *rand.Rand) string {
+	return fmt.Sprintf("%d.%d.%d.%d", 1+r.Intn(222), r.Intn(256), r.Intn(256), 1+r.Intn(254))
+}
+
+// genV6Pair is two different addresses of one random /64.
+func genV6Pair(r *rand.Rand) (string, string) {
+	p := fmt.Sprintf("2001:db8:%x:%x", r.Intn(0x10000), r.Intn(0x10000))
+	return fmt.Sprintf("%s::%x", p, 1+r.Intn(0xffff)), fmt.Sprintf("%s:%x::%x", p, 1+r.Intn(0xffff), 1+r.Intn(0xffff))
+}
+
+// genClient is an IPv4 address (twice) or two addresses of one IPv6 /64.
+func genClient(r *rand.Rand) (string, string) {
+	if r.Intn(2) == 0 {
+		a := genV4(r)
+		return a, a
+	}
+	return genV6Pair(r)
+}
+
+// AC-1 with generated accounts and clients.
+func TestLimiterAC1Generated(t *testing.T) {
+	r := seeded(t)
+	for range 30 {
+		a, b := genName(r), genName(r)
+		c1, c2 := genClient(r)
+		l := NewLimiter(nil)
+		tries(t, l, c1, a, MaxFailures-1)
+		loginAs(t, l, c2, b)
+		tries(t, l, c1, a, 1)
+		if ok, _ := l.Allow(c2); ok {
+			t.Fatalf("login as %s cleared the failures against %s from %s", b, a, c1)
+		}
+	}
+}
+
+// AC-2 with generated accounts and clients.
+func TestLimiterAC2Generated(t *testing.T) {
+	r := seeded(t)
+	for range 30 {
+		a, b := genName(r), genName(r)
+		c1, c2 := genClient(r)
+		l := NewLimiter(nil)
+		tries(t, l, c1, a, MaxFailures-1)
+		tries(t, l, c1, b, 0)
+		loginAs(t, l, c2, a)
+		tries(t, l, c2, a, MaxFailures-1)
+	}
+}
+
+// AC-3 with generated clients and mixes of accounts: the window and the wait
+// are the same for each.
+func TestLimiterAC3Generated(t *testing.T) {
+	r := seeded(t)
+	for range 20 {
+		c := &clock{time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
+		l := NewLimiter(c.now)
+		c1, c2 := genClient(r)
+		gap := time.Duration(1+r.Intn(60)) * time.Second
+		for i := range MaxFailures {
+			account := ""
+			if r.Intn(4) > 0 {
+				account = genName(r)
+			}
+			addr := c1
+			if i%2 == 1 {
+				addr = c2
+			}
+			tries(t, l, addr, account, 1)
+			if i < MaxFailures-1 {
+				c.t = c.t.Add(gap)
+			}
+		}
+		want := FailureWindow - time.Duration(MaxFailures-1)*gap
+		if ok, wait := l.Allow(c2); ok || wait != want {
+			t.Fatalf("after 10 mixed failures from %s / %s: %v %v, want wait %v", c1, c2, ok, wait, want)
+		}
+		c.t = c.t.Add(want)
+		if ok, _ := l.Allow(c1); !ok {
+			t.Fatalf("still limited after the window slid for %s", c1)
+		}
 	}
 }

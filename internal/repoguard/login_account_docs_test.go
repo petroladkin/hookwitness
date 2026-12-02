@@ -2,8 +2,10 @@ package repoguard
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // item returns the list item of page that starts with prefix.
@@ -51,10 +53,20 @@ func containsAny(s string, words ...string) bool {
 	return false
 }
 
+// negated reports whether sen contains one of the negation words.
+func negated(sen string, negations []string) bool {
+	for _, w := range strings.FieldsFunc(sen, func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' && r != '’' }) {
+		if slices.Contains(negations, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkClears requires a sentence of the item that says a successful login
 // clears failures, ties the clearing to the account logged into and to the
 // client, and does not promise to clear all failures.
-func checkClears(t *testing.T, page, it string, success, clears, account, client, all []string) {
+func checkClears(t *testing.T, page, it string, success, clears, account, client, all, negations []string) {
 	t.Helper()
 	it = strings.ToLower(it)
 	if !containsAny(it, success...) {
@@ -65,7 +77,7 @@ func checkClears(t *testing.T, page, it string, success, clears, account, client
 	}
 	ok := false
 	for _, sen := range sentencesWith(it, clears...) {
-		if containsAny(sen, account...) && containsAny(sen, client...) {
+		if containsAny(sen, account...) && containsAny(sen, client...) && !negated(sen, negations) {
 			ok = true
 		}
 	}
@@ -84,12 +96,14 @@ func TestDocsAC5LoginLimitSaysWhatSuccessClears(t *testing.T) {
 		[]string{"clear"},
 		[]string{"that account", "the account", "same account", "account logged", "account you"},
 		[]string{"client", "address", "that address"},
-		[]string{"all failures", "all the failures", "every failure", "all of the failures", "all failed", "all of them"})
+		[]string{"all failures", "all the failures", "every failure", "all of the failures", "all failed", "all of them"},
+		[]string{"not", "no", "never", "doesn't", "doesn’t", "don't", "isn't", "cannot", "won't", "without", "neither", "nor"})
 	uk := item(read(t, filepath.Join(root, "docs", "uk", "access.md")), "Десять невдалих")
 	checkClears(t, "docs/uk/access.md", uk,
 		[]string{"успішн"},
 		[]string{"очищ", "скида", "знімає", "прибира"},
 		[]string{"обліков", "акаунт"},
 		[]string{"клієнт", "адрес"},
-		[]string{"всі помилки", "всі невдачі", "всі невдалі", "усі помилки", "усі невдачі", "усі невдалі", "всіх помилок", "всіх невдач", "усіх невдач", "усіх помилок", "всі спроби", "усі спроби"})
+		[]string{"всі помилки", "всі невдачі", "всі невдалі", "усі помилки", "усі невдачі", "усі невдалі", "всіх помилок", "всіх невдач", "усіх невдач", "усіх помилок", "всі спроби", "усі спроби"},
+		[]string{"не", "ні", "ніколи", "жодні", "жодних", "жодна", "без"})
 }

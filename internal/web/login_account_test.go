@@ -1,6 +1,8 @@
 package web
 
 import (
+	"fmt"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -8,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/petroladkin/hookwitness/internal/access"
 	"github.com/petroladkin/hookwitness/internal/oidc/oidctest"
@@ -222,6 +225,141 @@ func TestOIDCSignInAC4ClearsOnlyTheSignedInUser(t *testing.T) {
 		e.failAs(t, "198.51.100.2", "ann", 1)
 		e.idp.Next(oidctest.Claims{Subject: "sub-ann", Email: "ann@example.test", EmailVerified: verified})
 		if got := e.signIn(t, asClient("198.51.100.2"), "/admin/"); got.status != http.StatusTooManyRequests {
+			t.Fatalf("sign-in from client 2 after its 10th failure: %d", got.status)
+		}
+	})
+}
+
+func seededWeb(t *testing.T) *rand.Rand {
+	t.Helper()
+	seed := time.Now().UnixNano()
+	t.Logf("seed %d", seed)
+	return rand.New(rand.NewSource(seed))
+}
+
+func webName(r *rand.Rand) string { return fmt.Sprintf("u%08x", r.Uint32()) }
+
+// webClient is two remote addresses of one client: an IPv4 address, or two
+// addresses of one IPv6 /64.
+func webClient(r *rand.Rand) (string, string) {
+	if r.Intn(2) == 0 {
+		a := fmt.Sprintf("198.51.%d.%d", r.Intn(256), 1+r.Intn(254))
+		return a + ":4000", a + ":4001"
+	}
+	p := fmt.Sprintf("2001:db8:%x:%x", r.Intn(0x10000), r.Intn(0x10000))
+	return fmt.Sprintf("[%s::%x]:4000", p, 1+r.Intn(0xffff)), fmt.Sprintf("[%s:%x::%x]:4001", p, 1+r.Intn(0xffff), 1+r.Intn(0xffff))
+}
+
+// AC-1 with accounts and clients made at test time.
+func TestLoginAC1Generated(t *testing.T) {
+	r := seededWeb(t)
+	for range 3 {
+		e := newAccessEnv(t, "")
+		a, b := webName(r), webName(r)
+		e.addUser(t, a, store.RoleUser, adminPW)
+		e.addUser(t, b, store.RoleUser, adminPW)
+		c1, c2 := webClient(r)
+		wrongFrom(t, e, c1, b, access.MaxFailures-1)
+		if rec := e.loginFrom(c2, a, adminPW); rec.Code != http.StatusSeeOther {
+			t.Fatalf("login as %s: %d", a, rec.Code)
+		}
+		wrongFrom(t, e, c1, b, 1)
+		if rec := e.loginFrom(c2, a, adminPW); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("%s %s: attempt after 10 failures: %d", c1, c2, rec.Code)
+		}
+	}
+}
+
+// AC-2 with accounts and clients made at test time.
+func TestLoginAC2Generated(t *testing.T) {
+	r := seededWeb(t)
+	for range 3 {
+		e := newAccessEnv(t, "")
+		a := webName(r)
+		e.addUser(t, a, store.RoleUser, adminPW)
+		c1, c2 := webClient(r)
+		wrongFrom(t, e, c1, a, access.MaxFailures-1)
+		if rec := e.loginFrom(c2, a, adminPW); rec.Code != http.StatusSeeOther {
+			t.Fatalf("login as %s: %d", a, rec.Code)
+		}
+		wrongFrom(t, e, c2, a, access.MaxFailures-1)
+	}
+}
+
+// AC-3 with clients and accounts made at test time: the same 15 minutes.
+func TestLoginAC3Generated(t *testing.T) {
+	r := seededWeb(t)
+	e := newAccessEnv(t, "")
+	known := webName(r)
+	e.addUser(t, known, store.RoleUser, adminPW)
+	for range 4 {
+		c1, c2 := webClient(r)
+		for i := range access.MaxFailures {
+			name := []string{known, webName(r), ""}[r.Intn(3)]
+			remote := c1
+			if i%2 == 1 {
+				remote = c2
+			}
+			if rec := e.loginFrom(remote, name, "not the password"); rec.Code != http.StatusUnauthorized {
+				t.Fatalf("%s: failure %d against %q: %d", remote, i+1, name, rec.Code)
+			}
+		}
+		rec := e.loginFrom(c2, known, adminPW)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("%s: 11th attempt: %d", c2, rec.Code)
+		}
+		if n, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || n < 14*60 || n > 15*60+1 {
+			t.Fatalf("%s: Retry-After %q", c2, rec.Header().Get("Retry-After"))
+		}
+	}
+}
+
+// AC-4 for a second signed-in user, made at test time: a sign-in as them
+// clears only the failures against them, per client.
+func TestOIDCSignInAC4SecondUser(t *testing.T) {
+	r := seededWeb(t)
+	verified := oidctest.Ptr(true)
+	one, two := webName(r), webName(r)
+	setup := func(t *testing.T) *oidcEnv {
+		e := newOIDCEnv(t, "/admin")
+		e.h.proxies = access.Proxies{netip.MustParsePrefix("127.0.0.1/32")}
+		e.addUser(t, one, store.RoleAdmin, one+"@example.test")
+		e.addUser(t, two, store.RoleUser, two+"@example.test")
+		return e
+	}
+	signIn := func(e *oidcEnv, ip, who string) signedIn {
+		e.idp.Next(oidctest.Claims{Subject: "sub-" + who, Email: who + "@example.test", EmailVerified: verified})
+		return e.signIn(t, asClient(ip), "/admin/")
+	}
+	t.Run("another account's failures stay", func(t *testing.T) {
+		e := setup(t)
+		e.failAs(t, "198.51.100.1", one, access.MaxFailures-1)
+		if got := signIn(e, "198.51.100.1", two); got.status != http.StatusSeeOther {
+			t.Fatalf("sign-in: %d", got.status)
+		}
+		e.failAs(t, "198.51.100.1", one, 1)
+		if got := signIn(e, "198.51.100.1", two); got.status != http.StatusTooManyRequests {
+			t.Fatalf("sign-in after 10 failures: %d", got.status)
+		}
+	})
+	t.Run("the user's own failures go", func(t *testing.T) {
+		e := setup(t)
+		e.failAs(t, "198.51.100.1", two, access.MaxFailures-1)
+		if got := signIn(e, "198.51.100.1", two); got.status != http.StatusSeeOther {
+			t.Fatalf("sign-in: %d", got.status)
+		}
+		e.failAs(t, "198.51.100.1", two, access.MaxFailures-1)
+	})
+	t.Run("another client's failures against the user stay", func(t *testing.T) {
+		e := setup(t)
+		e.failAs(t, "198.51.100.2", two, access.MaxFailures-1)
+		e.failAs(t, "198.51.100.1", two, 5)
+		if got := signIn(e, "198.51.100.1", two); got.status != http.StatusSeeOther {
+			t.Fatalf("sign-in from client 1: %d", got.status)
+		}
+		e.failAs(t, "198.51.100.1", two, access.MaxFailures-1)
+		e.failAs(t, "198.51.100.2", two, 1)
+		if got := signIn(e, "198.51.100.2", two); got.status != http.StatusTooManyRequests {
 			t.Fatalf("sign-in from client 2 after its 10th failure: %d", got.status)
 		}
 	})
