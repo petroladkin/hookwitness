@@ -146,6 +146,17 @@ func (l *Limiter) Success(addr string) {
 	delete(l.fails, addr)
 }
 
+// FailFor settles an allowed attempt as a failed login from addr against
+// account (the name as Auth.Login looks it up; "" is none).
+func (l *Limiter) FailFor(addr, account string) {
+	l.Fail(addr)
+}
+
+// SuccessFor settles an allowed attempt as a login as account from addr.
+func (l *Limiter) SuccessFor(addr, account string) {
+	l.Success(addr)
+}
+
 // Proxies are the reverse proxies whose X-Forwarded-For is believed.
 type Proxies []netip.Prefix
 
