@@ -730,7 +730,7 @@ func (h *Handler) row(req store.Request, n int, fresh bool) rowView {
 	}
 	// Retries group by the event when the endpoint names one, else by body.
 	if key, byEvent := req.RetryGroup(); len(key) > 0 {
-		v.Group = hex.EncodeToString(key[:6])
+		v.Group = retryGroup(key, byEvent)
 		if byEvent {
 			v.Delivery = req.Attempt
 		}
