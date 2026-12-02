@@ -1,6 +1,7 @@
 package access
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"net/http"
@@ -34,10 +35,21 @@ type Limiter struct {
 	pending map[string]int
 }
 
-// failure is one failed attempt: when, and against which account ("" none).
+// failure is one failed attempt: when, and against which account. The name is
+// attacker-chosen, so only its SHA-256 digest is kept (fixed size, whatever
+// was typed); named false means no account.
 type failure struct {
 	at      time.Time
-	account string
+	account [sha256.Size]byte
+	named   bool
+}
+
+// accountKey is the digest kept for an account name; named is false for "".
+func accountKey(account string) (d [sha256.Size]byte, named bool) {
+	if account == "" {
+		return d, false
+	}
+	return sha256.Sum256([]byte(account)), true
 }
 
 // NewLimiter returns a limiter; now is the clock (nil: time.Now).
@@ -121,7 +133,8 @@ func (l *Limiter) Release(addr string) {
 func (l *Limiter) Fail(addr string) { l.FailFor(addr, "") }
 
 // FailFor settles an allowed attempt as a failed login from addr against
-// account (the name as Auth.Login looks it up; "" is none).
+// account (the name as Auth.Login looks it up; "" is none), kept as a
+// digest.
 func (l *Limiter) FailFor(addr, account string) {
 	addr = limitKey(addr)
 	l.mu.Lock()
@@ -135,7 +148,8 @@ func (l *Limiter) FailFor(addr, account string) {
 		}
 		l.order = append(l.order, addr)
 	}
-	l.fails[addr] = append(l.recent(addr, now), failure{now, account})
+	d, named := accountKey(account)
+	l.fails[addr] = append(l.recent(addr, now), failure{now, d, named})
 	if len(l.order) > 2*maxTracked { // drop names of addresses already forgotten
 		kept := l.order[:0]
 		for _, a := range l.order {
@@ -160,16 +174,18 @@ func (l *Limiter) Success(addr string) {
 // SuccessFor settles an allowed attempt as a login as account from addr and
 // clears only addr's failures against that account, and those against no
 // account (a name that cannot be one, a provider refusal that named no
-// user); its failures against other accounts stay counted.
+// user); its failures against other accounts stay counted. Accounts are
+// compared by digest.
 func (l *Limiter) SuccessFor(addr, account string) {
 	addr = limitKey(addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.settle(addr)
 	fs := l.recent(addr, l.now())
+	d, named := accountKey(account)
 	kept := make([]failure, 0, len(fs))
 	for _, f := range fs {
-		if f.account != account && f.account != "" {
+		if f.named && !(named && f.account == d) {
 			kept = append(kept, f)
 		}
 	}
