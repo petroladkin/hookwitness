@@ -82,7 +82,9 @@ before logging in comes back after it.
 - Ten failed logins from one address in 15 minutes pause logins from that
   address for the rest of the 15 minutes. An IPv6 address counts with its
   whole /64, the block one host is given, so a client cannot spread its
-  guesses over its own addresses.
+  guesses over its own addresses. A successful login clears only that
+  client's failures against the account it logged in to; its failures
+  against other accounts stay counted.
 - Changing your password ends your other logins; an admin's reset of
   someone's password, a change of their role, and removing them end all of
   theirs at once.

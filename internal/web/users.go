@@ -177,7 +177,8 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	u, err := h.auth.Login(ctx, name, r.PostFormValue("password"))
 	switch {
 	case errors.Is(err, access.ErrWrongLogin):
-		h.limiter.Fail(addr)
+		tried, _ := access.CheckName(name) // "" when it is no name
+		h.limiter.FailFor(addr, tried)
 		attrs := []any{"addr", addr}
 		if n, err := access.CheckName(name); err == nil {
 			if _, err := h.store.UserByName(ctx, n); err == nil {
@@ -197,7 +198,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, "login", err)
 		return
 	}
-	h.limiter.Success(addr)
+	h.limiter.SuccessFor(addr, u.Name)
 	if err := h.startSession(w, r, u); err != nil {
 		h.fail(w, "login", err)
 		return
