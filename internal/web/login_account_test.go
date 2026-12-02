@@ -112,7 +112,7 @@ func (e *oidcEnv) failAgainst(t *testing.T, name string, n int) {
 
 // AC-4: a provider sign-in as ann clears only the failures against
 // ann.
-func TestOIDCAC4SignInClearsOnlyTheSignedInUser(t *testing.T) {
+func TestOIDCSignInAC4ClearsOnlyTheSignedInUser(t *testing.T) {
 	verified := oidctest.Ptr(true)
 	t.Run("another account's failures stay", func(t *testing.T) {
 		e := newOIDCEnv(t, "/admin")
