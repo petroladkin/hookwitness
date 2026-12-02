@@ -49,17 +49,20 @@ func TestLimiterAC1LoginKeepsOtherAccountCountNotEarly(t *testing.T) {
 	}
 }
 
-// A login clears the client's failures against no account (they guess no
-// password), but never those against another named account.
-func TestLimiterLoginClearsNoAccountFailures(t *testing.T) {
+// A login as A clears only the client's failures against A: those against no
+// account stay counted, like those against any other account.
+func TestLimiterLoginKeepsNoAccountFailures(t *testing.T) {
 	for _, c := range accountClients {
 		t.Run(c.name, func(t *testing.T) {
 			l := NewLimiter(nil)
 			tries(t, l, c.first, "", MaxFailures-1)
 			loginAs(t, l, c.second, "ann")
-			tries(t, l, c.second, "", MaxFailures-1)
 			if ok, _ := l.Allow(c.first); !ok {
-				t.Fatal("refused: the login did not clear failures against no account")
+				t.Fatalf("refused at %d failures", MaxFailures-1)
+			}
+			l.FailFor(c.second, "")
+			if ok, wait := l.Allow(c.first); ok || wait <= 0 {
+				t.Fatalf("not refused after %d failures against no account: %v %v", MaxFailures, ok, wait)
 			}
 		})
 		t.Run(c.name+"/bypass closed", func(t *testing.T) {
@@ -67,13 +70,12 @@ func TestLimiterLoginClearsNoAccountFailures(t *testing.T) {
 			tries(t, l, c.first, "bob", MaxFailures-2)
 			tries(t, l, c.first, "", 1)
 			loginAs(t, l, c.second, "ann")
-			tries(t, l, c.second, "bob", 1)
 			if ok, _ := l.Allow(c.first); !ok {
 				t.Fatalf("refused at %d failures", MaxFailures-1)
 			}
 			l.FailFor(c.first, "bob")
 			if ok, wait := l.Allow(c.second); ok || wait <= 0 {
-				t.Fatalf("not refused after %d failures against bob: %v %v", MaxFailures, ok, wait)
+				t.Fatalf("not refused after %d failures: %v %v", MaxFailures, ok, wait)
 			}
 		})
 	}

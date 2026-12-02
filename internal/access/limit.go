@@ -172,11 +172,10 @@ func (l *Limiter) Success(addr string) {
 }
 
 // SuccessFor settles an allowed attempt as a login as account from addr. It
-// clears addr's failures against that account and those against no account:
-// those guess no password, and a refusal before a sign-in (an invalid name, a
-// provider refusal that named no user) must not lock out the person who then
-// signs in. Failures against any other named account, existing or not, are
-// never cleared. Accounts are compared by digest.
+// clears only addr's failures against that account; every other failure stays
+// counted until its window ends: those against any other account, existing or
+// not, and those against no account (an invalid name, a provider refusal).
+// Accounts are compared by digest.
 func (l *Limiter) SuccessFor(addr, account string) {
 	addr = limitKey(addr)
 	l.mu.Lock()
@@ -186,7 +185,7 @@ func (l *Limiter) SuccessFor(addr, account string) {
 	d, named := accountKey(account)
 	kept := make([]failure, 0, len(fs))
 	for _, f := range fs {
-		if f.named && !(named && f.account == d) {
+		if !(named && f.named && f.account == d) {
 			kept = append(kept, f)
 		}
 	}
