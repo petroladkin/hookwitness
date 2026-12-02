@@ -171,11 +171,12 @@ func (l *Limiter) Success(addr string) {
 	delete(l.fails, addr)
 }
 
-// SuccessFor settles an allowed attempt as a login as account from addr and
-// clears only addr's failures against that account, and those against no
-// account (a name that cannot be one, a provider refusal that named no
-// user); its failures against other accounts stay counted. Accounts are
-// compared by digest.
+// SuccessFor settles an allowed attempt as a login as account from addr. It
+// clears addr's failures against that account and those against no account:
+// those guess no password, and a refusal before a sign-in (an invalid name, a
+// provider refusal that named no user) must not lock out the person who then
+// signs in. Failures against any other named account, existing or not, are
+// never cleared. Accounts are compared by digest.
 func (l *Limiter) SuccessFor(addr, account string) {
 	addr = limitKey(addr)
 	l.mu.Lock()
