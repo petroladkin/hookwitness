@@ -42,58 +42,85 @@ var accountClients = []struct {
 	{"ipv6 /64", "2001:db8:1:2::1", "2001:db8:1:2:aaaa::99"},
 }
 
-// AC-1: a login as A does not clear the failures against B.
+// Pairs of accounts: failures against the first, a login as the second.
+var accountPairs = [][2]string{{"bob", "ann"}, {"carol", "dave"}, {"ann", "bob"}, {"x", "y"}}
+
+// AC-1: a login as one account does not clear the failures against another.
 func TestLimiterAC1LoginDoesNotClearOtherAccount(t *testing.T) {
 	for _, c := range accountClients {
-		t.Run(c.name, func(t *testing.T) {
-			l := NewLimiter(nil)
-			tries(t, l, c.first, "bob", MaxFailures-1)
-			loginAs(t, l, c.second, "ann")
-			tries(t, l, c.first, "bob", 1)
-			if ok, wait := l.Allow(c.second); ok || wait <= 0 {
-				t.Fatalf("after 10 failures and a login as another account: %v %v", ok, wait)
-			}
-		})
-	}
-}
-
-// AC-2: a login as A clears the failures against A.
-func TestLimiterAC2LoginClearsOwnFailures(t *testing.T) {
-	for _, c := range accountClients {
-		t.Run(c.name, func(t *testing.T) {
-			l := NewLimiter(nil)
-			tries(t, l, c.first, "ann", MaxFailures-1)
-			loginAs(t, l, c.second, "ann")
-			tries(t, l, c.second, "ann", MaxFailures-1)
-			if ok, _ := l.Allow(c.first); !ok {
-				t.Fatal("9 failures after a login are limited")
-			}
-		})
-	}
-}
-
-// AC-3: 10 failures against any mix of accounts limit the client,
-// for the same window.
-func TestLimiterAC3MixedAccounts(t *testing.T) {
-	c := &clock{time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
-	l := NewLimiter(c.now)
-	accounts := []string{"ann", "bob", "nobody-1", "", "nobody-2", "ann", "", "bob", "nobody-3", "ann"}
-	for i, a := range accounts {
-		tries(t, l, "203.0.113.9", a, 1)
-		if i < len(accounts)-1 {
-			c.t = c.t.Add(time.Minute)
+		for _, p := range accountPairs {
+			t.Run(c.name+"/"+p[0]+"-"+p[1], func(t *testing.T) {
+				l := NewLimiter(nil)
+				tries(t, l, c.first, p[0], MaxFailures-1)
+				loginAs(t, l, c.second, p[1])
+				tries(t, l, c.first, p[0], 1)
+				if ok, wait := l.Allow(c.second); ok || wait <= 0 {
+					t.Fatalf("after 10 failures and a login as another account: %v %v", ok, wait)
+				}
+			})
 		}
 	}
-	// The first failure was 9 minutes ago: it leaves the window in 6.
-	ok, wait := l.Allow("203.0.113.9")
-	if ok || wait != 6*time.Minute {
-		t.Fatalf("after 10 mixed failures: %v %v", ok, wait)
+}
+
+// AC-2: a login as an account clears the failures against it.
+func TestLimiterAC2LoginClearsOwnFailures(t *testing.T) {
+	for _, c := range accountClients {
+		for _, name := range []string{"ann", "bob", "carol"} {
+			t.Run(c.name+"/"+name, func(t *testing.T) {
+				l := NewLimiter(nil)
+				tries(t, l, c.first, name, MaxFailures-1)
+				loginAs(t, l, c.second, name)
+				tries(t, l, c.second, name, MaxFailures-1)
+				if ok, _ := l.Allow(c.first); !ok {
+					t.Fatal("9 failures after a login are limited")
+				}
+			})
+		}
 	}
-	if ok, _ := l.Allow("203.0.113.10"); !ok {
-		t.Fatal("another address limited")
-	}
-	c.t = c.t.Add(6 * time.Minute)
-	if ok, _ := l.Allow("203.0.113.9"); !ok {
-		t.Fatal("still limited after the window slid")
+	// Two accounts' own failures, each cleared by its own login only.
+	l := NewLimiter(nil)
+	tries(t, l, "203.0.113.1", "ann", 4)
+	tries(t, l, "203.0.113.1", "bob", 4)
+	loginAs(t, l, "203.0.113.1", "ann")
+	loginAs(t, l, "203.0.113.1", "bob")
+	tries(t, l, "203.0.113.1", "ann", MaxFailures-1)
+}
+
+// AC-3: 10 failures against any mix of accounts limit the client, for the
+// same window, whichever client it is (IPv4, two addresses of an IPv6 /64).
+func TestLimiterAC3MixedAccounts(t *testing.T) {
+	for _, addrs := range [][2]string{
+		{"203.0.113.9", "203.0.113.9"},
+		{"198.51.100.20", "198.51.100.20"},
+		{"2001:db8:1:2::1", "2001:db8:1:2:aaaa::99"},
+		{"2001:db8:7:8::5", "2001:db8:7:8::6"},
+	} {
+		t.Run(addrs[0], func(t *testing.T) {
+			c := &clock{time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
+			l := NewLimiter(c.now)
+			accounts := []string{"ann", "bob", "nobody-1", "", "nobody-2", "ann", "", "bob", "nobody-3", "ann"}
+			for i, a := range accounts {
+				tries(t, l, addrs[i%2], a, 1)
+				if i < len(accounts)-1 {
+					c.t = c.t.Add(time.Minute)
+				}
+			}
+			// The first failure was 9 minutes ago: it leaves the window in 6.
+			ok, wait := l.Allow(addrs[1])
+			if ok || wait != 6*time.Minute {
+				t.Fatalf("after 10 mixed failures: %v %v", ok, wait)
+			}
+			if ok, _ := l.Allow("192.0.2.77"); !ok {
+				t.Fatal("another client limited")
+			}
+			c.t = c.t.Add(6*time.Minute - time.Second)
+			if ok, _ := l.Allow(addrs[0]); ok {
+				t.Fatal("allowed before the window slid")
+			}
+			c.t = c.t.Add(time.Second)
+			if ok, _ := l.Allow(addrs[0]); !ok {
+				t.Fatal("still limited after the window slid")
+			}
+		})
 	}
 }

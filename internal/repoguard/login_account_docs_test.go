@@ -28,19 +28,68 @@ func item(page, prefix string) string {
 	return found
 }
 
-// AC-5: both access pages say what a successful login clears.
+// sentencesWith returns the sentences of text that contain any of words.
+func sentencesWith(text string, words ...string) []string {
+	var out []string
+	for _, sen := range strings.FieldsFunc(text, func(r rune) bool { return r == '.' || r == ';' }) {
+		for _, w := range words {
+			if strings.Contains(sen, w) {
+				out = append(out, sen)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func containsAny(s string, words ...string) bool {
+	for _, w := range words {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkClears requires a sentence of the item that says a successful login
+// clears failures, ties the clearing to the account logged into and to the
+// client, and does not promise to clear all failures.
+func checkClears(t *testing.T, page, it string, success, clears, account, client, all []string) {
+	t.Helper()
+	it = strings.ToLower(it)
+	if !containsAny(it, success...) {
+		t.Errorf("%s: the item does not mention a successful login: %q", page, it)
+	}
+	if containsAny(it, all...) {
+		t.Errorf("%s: the item says a login clears all failures: %q", page, it)
+	}
+	ok := false
+	for _, sen := range sentencesWith(it, clears...) {
+		if containsAny(sen, account...) && containsAny(sen, client...) {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Errorf("%s: no sentence says a login clears that client's failures against the account logged into: %q", page, it)
+	}
+}
+
+// AC-5: both access pages say what a successful login clears: the client's
+// failures against the account logged into, not all of them.
 func TestDocsAC5LoginLimitSaysWhatSuccessClears(t *testing.T) {
 	root := moduleRoot(t)
 	en := item(read(t, filepath.Join(root, "docs", "access.md")), "Ten failed logins")
-	if !strings.Contains(en, "successful login") || !strings.Contains(en, "clear") {
-		t.Errorf("docs/access.md: the login limit item does not say what a successful login clears: %q", en)
-	}
-	uk := strings.ToLower(item(read(t, filepath.Join(root, "docs", "uk", "access.md")), "Десять невдалих"))
-	clears := false
-	for _, w := range []string{"очищ", "скида", "знімає", "прибира"} {
-		clears = clears || strings.Contains(uk, w)
-	}
-	if !strings.Contains(uk, "успішн") || !clears {
-		t.Errorf("docs/uk/access.md: the login limit item does not say what a successful login clears: %q", uk)
-	}
+	checkClears(t, "docs/access.md", en,
+		[]string{"successful login", "successful sign-in", "successful log in"},
+		[]string{"clear"},
+		[]string{"that account", "the account", "same account", "account logged", "account you"},
+		[]string{"client", "address", "that address"},
+		[]string{"all failures", "all the failures", "every failure", "all of the failures", "all failed", "all of them"})
+	uk := item(read(t, filepath.Join(root, "docs", "uk", "access.md")), "Десять невдалих")
+	checkClears(t, "docs/uk/access.md", uk,
+		[]string{"успішн"},
+		[]string{"очищ", "скида", "знімає", "прибира"},
+		[]string{"обліков", "акаунт"},
+		[]string{"клієнт", "адрес"},
+		[]string{"всі помилки", "всі невдачі", "всі невдалі", "усі помилки", "усі невдачі", "усі невдалі", "всіх помилок", "всіх невдач", "усіх невдач", "усіх помилок", "всі спроби", "усі спроби"})
 }
