@@ -7,6 +7,7 @@
   const ROW = 13; // pixels between bracket rows
   const TICK = 6; // a bracket's end ticks
   const GAP = 3; // free pixels around a label
+  const TIGHT = 6; // a bracket narrower than this gives its group one label
 
   // rowsFor is how many bracket rows a strip of height h has room for.
   function rowsFor(h) {
@@ -72,7 +73,7 @@
       if (!m.group) return;
       const p = prev[m.group];
       prev[m.group] = m;
-      if (p && m.x >= 0) segs.push({ a: p.x, b: m.x, group: m.group, gap: m.at - p.at });
+      if (p && m.x >= 0) segs.push({ a: p.x, b: m.x, group: m.group, gap: m.at - p.at, from: p.at, to: m.at, byEvent: !!m.byEvent });
     });
     segs.sort((s, t) => s.a - t.a || s.b - t.b);
 
@@ -101,28 +102,63 @@
       s.openLeft = s.a < 0;
     });
 
-    // Labels, newest first: the full gap inside the bracket, the short one
-    // inside it, then either beside it; never over another label of its
-    // row, never off the paper. A label that fits nowhere is left out: the
-    // register's row says "retry N" anyway.
     const taken = [];
     for (let r = 0; r < rows; r++) taken.push([]);
     const free = (row, l, rgt) => l >= 2 && rgt <= pen - 4 && taken[row].every(([x0, x1]) => rgt + GAP <= x0 || l >= x1 + GAP);
-    segs
-      .slice()
+
+    // A run of brackets of one group, each narrower than TIGHT, gets one
+    // label, by kind: "3 attempts in 0.0 s" (an event's attempts) or "3
+    // deliveries in 0.0 s" (a body's); its brackets carry none.
+    const items = [];
+    const open = {}; // group: the run being gathered
+    segs.forEach((s) => {
+      s.label = "";
+      const tight = Math.min(s.b, pen) - Math.max(s.a, 0) < TIGHT;
+      let run = open[s.group];
+      if (!tight) {
+        open[s.group] = null;
+        items.push({ a: s.a, b: s.b, owner: s, texts: [full(s.gap), short(s.gap)], inside: true });
+        return;
+      }
+      if (!run || run.owner.b < s.a - TIGHT) {
+        run = open[s.group] = { a: s.a, b: s.b, owner: s, segs: [], inside: false };
+        items.push(run);
+      }
+      run.segs.push(s);
+      run.owner = s;
+      run.b = Math.max(run.b, s.b);
+    });
+    items.forEach((it) => {
+      if (!it.segs) return;
+      const f = it.segs[0], total = Math.max(...it.segs.map((t) => t.to)) - Math.min(...it.segs.map((t) => t.from));
+      it.texts = [(it.segs.length + 1) + (f.byEvent ? " attempts" : " deliveries") + " in " + (total / 1000).toFixed(1) + " s"];
+    });
+
+    // Labels, newest first: the full gap inside the bracket, the short one
+    // inside it, then either beside it; never over another label of its
+    // row, never off the paper. A label that fits nowhere is left out: the
+    // register's row says "retry N" anyway. A group's label is, as a last
+    // resort, pushed onto the paper.
+    items
       .sort((s, t) => t.b - s.b)
-      .forEach((s) => {
-        s.label = "";
-        const lo = Math.max(s.a, 0), hi = Math.min(s.b, pen);
+      .forEach((it) => {
+        const s = it.owner;
+        const lo = Math.max(it.a, 0), hi = Math.min(it.b, pen);
         const tries = [];
-        [full(s.gap), short(s.gap)].forEach((text) => {
-          const wd = measure(text);
-          tries.push({ text, l: (lo + hi) / 2 - wd / 2, wd, inside: true });
-        });
-        [full(s.gap), short(s.gap)].forEach((text) => {
+        if (it.inside) {
+          it.texts.forEach((text) => {
+            const wd = measure(text);
+            tries.push({ text, l: (lo + hi) / 2 - wd / 2, wd, inside: true });
+          });
+        }
+        it.texts.forEach((text) => {
           const wd = measure(text);
           tries.push({ text, l: hi + GAP, wd }, { text, l: lo - GAP - wd, wd });
         });
+        if (!it.inside) {
+          const wd = measure(it.texts[0]);
+          tries.push({ text: it.texts[0], l: Math.max(2, Math.min((lo + hi) / 2 - wd / 2, pen - 4 - wd)), wd });
+        }
         for (const c of tries) {
           if (c.inside && c.wd + 2 * GAP > hi - lo) continue;
           if (!free(s.row, c.l, c.l + c.wd)) continue;

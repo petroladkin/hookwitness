@@ -203,3 +203,31 @@ func TestRetryGroupsFollowTheEvent(t *testing.T) {
 		t.Errorf("strip groups by body: two different bodies in one group %q", a)
 	}
 }
+
+// A group of an event's attempts is told from a body's deliveries by its
+// name, in the marks and in the register's rows alike, so the strip words
+// its group label by kind.
+func TestRetryGroupNamesTheKind(t *testing.T) {
+	e := newEnv(t)
+	ep, _ := e.st.CreateEndpoint(context.Background(), "/k")
+	plain, _ := e.st.CreateEndpoint(context.Background(), "/kb")
+	a := e.add(t, ep.ID, `{"n":1}`, func(r *store.Request) { r.Delivery = &store.Delivery{Event: "d-1"} })
+	b := e.add(t, plain.ID, `{"n":1}`, func(r *store.Request) { r.Delivery = &store.Delivery{ByBody: true} })
+	group := func(endpoint, rid int64) string {
+		for _, m := range e.marks(t, "/admin/e/"+id(endpoint)+"/marks?span=2m").Marks {
+			var f []any
+			json.Unmarshal(m, &f)
+			if int64(f[0].(float64)) == rid {
+				return f[5].(string)
+			}
+		}
+		return ""
+	}
+	ga, gb := group(ep.ID, a.ID), group(plain.ID, b.ID)
+	if !strings.HasPrefix(ga, "event:") || gb == "" || strings.HasPrefix(gb, "event:") {
+		t.Errorf("by event %q, by body %q", ga, gb)
+	}
+	if page := e.do("GET", "/admin/e/"+id(ep.ID), nil).Body.String(); !strings.Contains(page, `data-group="`+ga+`"`) {
+		t.Error("the row's group is not the mark's")
+	}
+}

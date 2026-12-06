@@ -147,3 +147,29 @@ test("a loaded row leaves the page exactly when its lane pruned it", () => {
   assert.equal(pruned("anomaly", 99, { normal: 40, anomaly: 0 }), true); // the lane is empty
   assert.equal(pruned("normal", 5, {}), false); // no watermarks: nothing known
 });
+
+// AC-1: the three-attempts case, three attempts 10 ms apart (and within a
+// millisecond) on the 2-minute strip, show one label for the group by kind.
+for (const [w, h] of [[358, 110], [1300, 150]]) {
+  for (const [kind, byEvent, noun] of [["event", true, "attempts"], ["by-body", false, "deliveries"]]) {
+    for (const gap of [10, 0.3]) {
+      test(`AC-1 ${kind} group of three ${gap} ms apart shows one label (${w} px)`, () => {
+        const pen = w - 28;
+        const now = 200000;
+        const x = (t) => pen - ((now - t) / WINDOW) * (pen - 8);
+        const marks = [0, 1, 2].map((i) => {
+          const at = now - 30000 + i * gap;
+          return { at, group: "g", x: x(at), ...(byEvent ? { byEvent: true } : {}) };
+        });
+        const s = layout(marks, w, h, pen, measure);
+        const labelled = Array.from(s.brackets).filter((br) => br.label);
+        assert.deepEqual(labelled.map((br) => br.label), [`3 ${noun} in 0.0 s`]);
+        for (const a of labelled) for (const b of labelled) {
+          if (a === b || a.row !== b.row) continue;
+          const wa = measure(a.label) / 2, wb = measure(b.label) / 2;
+          assert.ok(Math.abs(a.lx - b.lx) >= wa + wb, "two labels within a gap of each other");
+        }
+      });
+    }
+  }
+}
