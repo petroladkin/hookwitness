@@ -12,13 +12,29 @@ import (
 	"github.com/petroladkin/hookwitness/internal/store"
 )
 
-const radmBody = `{"default":{"status":202},"forward":{"url":"https://receiver.test/in","timeout_ms":5000},
+// radmReceivers are receivers of every shape: hosts, schemes, ports, paths,
+// an IP literal, a custom Host, TLS settings and timeout. Only "has a
+// receiver at all" may decide the restriction.
+var radmReceivers = []string{
+	`{"url":"https://receiver.test/in","timeout_ms":5000}`,
+	`{"url":"http://other.example.org/hook"}`,
+	`{"url":"http://203.0.113.7:8080/a/b/c"}`,
+	`{"url":"https://[2001:db8::1]:8443/x","timeout_ms":1000}`,
+	`{"url":"https://sink.example.net","keep_host":true,"on_failure":"default","timeout_ms":250}`,
+	`{"url":"https://127.0.0.1:9443/tls","insecure_tls":true,"timeout_ms":60000}`,
+	`{"url":"http://localhost/"}`,
+}
+
+func radmBodyFor(fwd string) string {
+	return `{"default":{"status":202},"forward":` + fwd + `,
 	"rules":[{"when":{"kind":"every","n":3},"do":"reply","reply":{"status":503},"forward":true}]}`
+}
 
 // radmEnv is login on: an admin (ann) and a user (bob, by session and token).
 type radmEnv struct {
 	usersEnv
 	ann, bob, bobTok context.Context
+	fwd              string // the receiver the endpoints with one get
 }
 
 func newRadmEnv(t *testing.T) radmEnv {
@@ -29,7 +45,7 @@ func newRadmEnv(t *testing.T) radmEnv {
 	e.do("POST", "/users", `{"name":"ann","role":"admin","password":"admin-password-1234"}`)
 	ann := e.as(t, "ann", access.ViaSession)
 	e.call(ann, "POST", "/users", `{"name":"bob","password":"user-password-5678"}`)
-	return radmEnv{e, ann, e.as(t, "bob", access.ViaSession), e.as(t, "bob", access.ViaToken)}
+	return radmEnv{e, ann, e.as(t, "bob", access.ViaSession), e.as(t, "bob", access.ViaToken), radmReceivers[0]}
 }
 
 // mk makes an endpoint as the admin, with a secret, and a receiver if asked.
@@ -44,7 +60,7 @@ func (e radmEnv) mk(t *testing.T, path string, receiver bool) int64 {
 		t.Fatalf("secret: %d %s", rec.Code, rec.Body)
 	}
 	if receiver {
-		rec := e.call(e.ann, "PUT", fmt.Sprintf("/endpoints/%d/behaviour", id), radmBody, "If-Match", e.tag(id))
+		rec := e.call(e.ann, "PUT", fmt.Sprintf("/endpoints/%d/behaviour", id), radmBodyFor(e.fwd), "If-Match", e.tag(id))
 		if rec.Code != 200 {
 			t.Fatalf("receiver: %d %s", rec.Code, rec.Body)
 		}
@@ -68,14 +84,14 @@ func radmOps() []radmOp {
 		{"put behaviour", func(e radmEnv, c context.Context, id int64, _ string, rcv bool) *httptest.ResponseRecorder {
 			body := `{"default":{"status":204}}`
 			if rcv { // the receiver as stored, the rest edited
-				body = strings.Replace(radmBody, `"status":202`, `"status":204`, 1)
+				body = strings.Replace(radmBodyFor(e.fwd), `"status":202`, `"status":204`, 1)
 			}
 			return e.call(c, "PUT", ep(id, "/behaviour"), body, "If-Match", e.tag(id))
 		}},
 		{"forward switch of a rule", func(e radmEnv, c context.Context, id int64, _ string, rcv bool) *httptest.ResponseRecorder {
 			body := `{"rules":[{"when":{"kind":"every","n":3},"do":"reply","reply":{"status":503}}]}`
 			if rcv {
-				body = strings.Replace(radmBody, `"forward":true`, `"forward":false`, 1)
+				body = strings.Replace(radmBodyFor(e.fwd), `"forward":true`, `"forward":false`, 1)
 			}
 			return e.call(c, "PUT", ep(id, "/behaviour"), body, "If-Match", e.tag(id))
 		}},
@@ -103,7 +119,7 @@ func radmOps() []radmOp {
 		{"import replacing it", func(e radmEnv, c context.Context, id int64, p string, rcv bool) *httptest.ResponseRecorder {
 			fwd := ""
 			if rcv {
-				fwd = `,"forward":{"url":"https://receiver.test/in"}`
+				fwd = `,"forward":` + e.fwd
 			}
 			return e.call(c, "POST", "/setup?on_conflict=replace",
 				`{"hookwitness":2,"endpoints":[{"path":"`+p+`","default":{"status":204}`+fwd+`}]}`)
@@ -117,28 +133,31 @@ func TestReceiverAdminOnlyAC1RouteMatrix(t *testing.T) {
 	for _, op := range radmOps() {
 		t.Run(op.name, func(t *testing.T) {
 			e := newRadmEnv(t)
-			// A user on an endpoint with a receiver: refused, by session and by token.
-			for i, who := range []context.Context{e.bob, e.bobTok} {
-				path := fmt.Sprintf("/rcv%d", i)
+			// A user on an endpoint with any receiver: refused, by session and by token.
+			for n, fwd := range radmReceivers {
+				e.fwd = fwd
+				for i, who := range []context.Context{e.bob, e.bobTok} {
+					path := fmt.Sprintf("/rcv%d-%d", n, i)
+					id := e.mk(t, path, true)
+					before := e.stored(t, id).String()
+					wantError(t, op.do(e, who, id, path, true), http.StatusForbidden, "receiver_admin_only", "")
+					if _, _, _, err := e.st.EndpointByPath(context.Background(), path); err != nil {
+						t.Fatalf("a refused %s changed the endpoint (%s): %v", op.name, fwd, err)
+					}
+					if e.stored(t, id).String() != before {
+						t.Fatalf("a refused %s changed the behaviour (%s)", op.name, fwd)
+					}
+				}
+				// The same by an admin: it goes through.
+				path := fmt.Sprintf("/rcv-admin%d", n)
 				id := e.mk(t, path, true)
-				before := e.stored(t, id).String()
-				wantError(t, op.do(e, who, id, path, true), http.StatusForbidden, "receiver_admin_only", "")
-				if _, _, _, err := e.st.EndpointByPath(context.Background(), path); err != nil {
-					t.Fatalf("a refused %s changed the endpoint: %v", op.name, err)
+				if rec := op.do(e, e.ann, id, path, true); rec.Code >= 300 {
+					t.Fatalf("an admin (%s): %d %s", fwd, rec.Code, rec.Body)
 				}
-				if e.stored(t, id).String() != before {
-					t.Fatalf("a refused %s changed the behaviour", op.name)
-				}
-			}
-			// The same by an admin: it goes through.
-			path := "/rcv-admin"
-			id := e.mk(t, path, true)
-			if rec := op.do(e, e.ann, id, path, true); rec.Code >= 300 {
-				t.Fatalf("an admin: %d %s", rec.Code, rec.Body)
 			}
 			// A user on an endpoint without a receiver: unchanged.
-			path = "/plain"
-			id = e.mk(t, path, false)
+			path := "/plain"
+			id := e.mk(t, path, false)
 			if rec := op.do(e, e.bob, id, path, false); rec.Code >= 300 {
 				t.Fatalf("a user without a receiver: %d %s", rec.Code, rec.Body)
 			}
@@ -173,6 +192,14 @@ func TestReceiverAdminOnlyAC1ImportIsAllOrNone(t *testing.T) {
 	e := newRadmEnv(t)
 	e.mk(t, "/rcv", true)
 	e.mk(t, "/plain", false)
+	// Other receivers: a user's import replacing any of them is refused too.
+	for n, fwd := range radmReceivers[1:] {
+		e.fwd = fwd
+		p := fmt.Sprintf("/rcvv%d", n)
+		e.mk(t, p, true)
+		wantError(t, e.call(e.bob, "POST", "/setup?on_conflict=replace",
+			`{"hookwitness":2,"endpoints":[{"path":"`+p+`","default":{"status":200}}]}`), http.StatusForbidden, "receiver_admin_only", "")
+	}
 	file := `{"hookwitness":2,"endpoints":[{"path":"/brand-new","default":{"status":200}},` +
 		`{"path":"/rcv","default":{"status":200}},{"path":"/plain","default":{"status":201}}]}`
 	wantError(t, e.call(e.bob, "POST", "/setup?on_conflict=replace", file), http.StatusForbidden, "receiver_admin_only", "")
@@ -195,18 +222,20 @@ func TestReceiverAdminOnlyAC1ImportIsAllOrNone(t *testing.T) {
 // operation works on an endpoint with a receiver.
 func TestReceiverAdminOnlyAC1LoginOff(t *testing.T) {
 	for _, op := range radmOps() {
-		t.Run(op.name, func(t *testing.T) {
-			e := newEnv(t)
-			ep := e.endpoint(t, "/rcv")
-			e.do("PUT", fmt.Sprintf("/endpoints/%d/secrets/GH", ep.ID), `{"kind":"key","value":"gh_test"}`)
-			_, tag := e.behaviour(t, ep.ID)
-			if rec := e.putBehaviour(ep.ID, tag, radmBody); rec.Code != 200 {
-				t.Fatalf("receiver: %d %s", rec.Code, rec.Body)
-			}
-			re := radmEnv{usersEnv: usersEnv{env: e}, ann: context.Background(), bob: context.Background(), bobTok: context.Background()}
-			if rec := op.do(re, context.Background(), ep.ID, "/rcv", true); rec.Code >= 300 {
-				t.Fatalf("login off: %d %s", rec.Code, rec.Body)
-			}
-		})
+		for n := range radmReceivers {
+			t.Run(fmt.Sprintf("%s/%d", op.name, n), func(t *testing.T) {
+				e := newEnv(t)
+				ep := e.endpoint(t, "/rcv")
+				e.do("PUT", fmt.Sprintf("/endpoints/%d/secrets/GH", ep.ID), `{"kind":"key","value":"gh_test"}`)
+				_, tag := e.behaviour(t, ep.ID)
+				if rec := e.putBehaviour(ep.ID, tag, radmBodyFor(radmReceivers[n%len(radmReceivers)])); rec.Code != 200 {
+					t.Fatalf("receiver: %d %s", rec.Code, rec.Body)
+				}
+				re := radmEnv{usersEnv: usersEnv{env: e}, ann: context.Background(), bob: context.Background(), bobTok: context.Background(), fwd: radmReceivers[n%len(radmReceivers)]}
+				if rec := op.do(re, context.Background(), ep.ID, "/rcv", true); rec.Code >= 300 {
+					t.Fatalf("login off: %d %s", rec.Code, rec.Body)
+				}
+			})
+		}
 	}
 }

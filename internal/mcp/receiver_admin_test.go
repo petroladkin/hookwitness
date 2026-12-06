@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,17 @@ func TestReceiverAdminOnlyAC1Tools(t *testing.T) {
 		}
 		return res.IsError, b.String()
 	}
+	// Receivers of every shape: only "has a receiver at all" may decide.
+	receivers := []map[string]any{
+		{"url": "https://receiver.test/in", "timeout_ms": 5000},
+		{"url": "http://other.example.org/hook"},
+		{"url": "http://203.0.113.7:8080/a/b/c"},
+		{"url": "https://[2001:db8::1]:8443/x", "timeout_ms": 1000},
+		{"url": "https://sink.example.net", "keep_host": true, "on_failure": "default", "timeout_ms": 250},
+		{"url": "https://127.0.0.1:9443/tls", "insecure_tls": true, "timeout_ms": 60000},
+		{"url": "http://localhost/"},
+	}
+	fwd := receivers[0] // the receiver the endpoints with one get now
 	mk := func(path string, receiver bool) {
 		t.Helper()
 		for _, c := range []struct {
@@ -113,7 +125,7 @@ func TestReceiverAdminOnlyAC1Tools(t *testing.T) {
 			}
 		}
 		if receiver {
-			if bad, text := call(admin, "configure_endpoint", map[string]any{"endpoint": path, "forward": map[string]any{"url": "https://receiver.test/in"},
+			if bad, text := call(admin, "configure_endpoint", map[string]any{"endpoint": path, "forward": fwd,
 				"rules": []any{map[string]any{"when": map[string]any{"kind": "every", "n": 3}, "do": "reply", "reply": map[string]any{"status": 503}}}}); bad {
 				t.Fatalf("receiver: %s", text)
 			}
@@ -123,7 +135,7 @@ func TestReceiverAdminOnlyAC1Tools(t *testing.T) {
 	file := func(path string, receiver bool) map[string]any {
 		ep := map[string]any{"path": path, "default": map[string]any{"status": 204}}
 		if receiver {
-			ep["forward"] = map[string]any{"url": "https://receiver.test/in"}
+			ep["forward"] = fwd
 		}
 		return map[string]any{"hookwitness": 2, "endpoints": []any{ep}}
 	}
@@ -164,27 +176,31 @@ func TestReceiverAdminOnlyAC1Tools(t *testing.T) {
 		}},
 	}
 	for i, op := range ops {
-		rcv := "/rcv" + string(rune('a'+i))
-		mk(rcv, true)
-		before, _ := ts.stored(rcv)
-		tool, args := op.args(rcv, true)
-		if bad, text := call(user, tool, args); !bad || !strings.Contains(text, "receiver_admin_only") {
-			t.Errorf("%s by a user on a receiving endpoint: error=%v %q", op.name, bad, text)
-		}
-		if after, ok := ts.stored(rcv); !ok || after != before {
-			t.Errorf("%s: a refused tool changed the endpoint", op.name)
-		}
-		adm := "/adm" + string(rune('a'+i))
-		mk(adm, true)
-		tool, args = op.args(adm, true)
-		if bad, text := call(admin, tool, args); bad {
-			t.Errorf("%s by an admin: %s", op.name, text)
-		}
-		plain := "/plain" + string(rune('a'+i))
-		mk(plain, false)
-		tool, args = op.args(plain, false)
-		if bad, text := call(user, tool, args); bad {
-			t.Errorf("%s by a user without a receiver: %s", op.name, text)
+		for n, f := range receivers {
+			fwd = f
+			i := i*len(receivers) + n
+			rcv := "/rcv" + strconv.Itoa(i)
+			mk(rcv, true)
+			before, _ := ts.stored(rcv)
+			tool, args := op.args(rcv, true)
+			if bad, text := call(user, tool, args); !bad || !strings.Contains(text, "receiver_admin_only") {
+				t.Errorf("%s by a user on a receiving endpoint %v: error=%v %q", op.name, fwd, bad, text)
+			}
+			if after, ok := ts.stored(rcv); !ok || after != before {
+				t.Errorf("%s: a refused tool changed the endpoint", op.name)
+			}
+			adm := "/adm" + strconv.Itoa(i)
+			mk(adm, true)
+			tool, args = op.args(adm, true)
+			if bad, text := call(admin, tool, args); bad {
+				t.Errorf("%s by an admin: %s", op.name, text)
+			}
+			plain := "/plain" + strconv.Itoa(i)
+			mk(plain, false)
+			tool, args = op.args(plain, false)
+			if bad, text := call(user, tool, args); bad {
+				t.Errorf("%s by a user without a receiver: %s", op.name, text)
+			}
 		}
 	}
 	// What does not change the configuration stays a user's.

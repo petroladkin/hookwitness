@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,7 +20,22 @@ type radmWeb struct {
 	rcvID, plainID string
 }
 
-func newRadmWeb(t *testing.T) radmWeb {
+// radmReceivers are receiver dialogs of every shape: hosts, schemes, ports,
+// paths, an IP literal, the received Host, TLS and timeout. Only "has a
+// receiver at all" may decide the restriction.
+var radmReceivers = []url.Values{
+	{"url": {"https://receiver.test/in"}, "timeout": {"5"}},
+	{"url": {"http://other.example.org/hook"}},
+	{"url": {"http://203.0.113.7:8080/a/b/c"}},
+	{"url": {"https://[2001:db8::1]:8443/x"}, "timeout": {"1"}},
+	{"url": {"https://sink.example.net"}, "host": {"received"}, "on_failure": {"default"}, "timeout": {"0.25"}},
+	{"url": {"https://127.0.0.1:9443/tls"}, "insecure_tls": {"on"}, "timeout": {"60"}},
+	{"url": {"http://localhost/"}},
+}
+
+func newRadmWeb(t *testing.T) radmWeb { return newRadmWebWith(t, radmReceivers[0]) }
+
+func newRadmWebWith(t *testing.T, recv url.Values) radmWeb {
 	t.Helper()
 	e := newAccessEnv(t, "")
 	e.addUser(t, "ann", "admin", "admin-password-1234")
@@ -28,7 +44,10 @@ func newRadmWeb(t *testing.T) radmWeb {
 	r.rcv, _ = e.st.CreateEndpoint(context.Background(), "/rcv")
 	r.plain, _ = e.st.CreateEndpoint(context.Background(), "/plain")
 	r.rcvID, r.plainID = id(r.rcv.ID), id(r.plain.ID)
-	set := url.Values{"op": {"receiver"}, "url": {"https://receiver.test/in"}, "v": {r.version(r.rcv.ID)}}
+	set := url.Values{"op": {"receiver"}, "v": {r.version(r.rcv.ID)}}
+	for k, v := range recv {
+		set[k] = v
+	}
 	if rec := e.form("/admin/e/"+r.rcvID+"/behaviour", r.ann, set); rec.Code != http.StatusSeeOther {
 		t.Fatalf("set the receiver: %d", rec.Code)
 	}
@@ -77,31 +96,39 @@ func radmUIOps() []radmUIOp {
 // goes through; an endpoint without a receiver is unchanged for a user.
 func TestReceiverAdminOnlyAC1UIPosts(t *testing.T) {
 	for _, op := range radmUIOps() {
-		t.Run(op.name, func(t *testing.T) {
-			r := newRadmWeb(t)
-			before := r.config(r.rcv.ID)
-			rec := r.form(op.target(r.rcvID), r.bob, op.form(r, r.rcv.ID))
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("a user on a receiving endpoint: %d", rec.Code)
-			}
-			if got, err := r.st.Endpoint(context.Background(), r.rcv.ID); err != nil || got.Config != before || !got.Enabled {
-				t.Fatalf("a refused change changed the endpoint: %v", err)
-			}
-			if rec := r.form(op.target(r.plainID), r.bob, op.form(r, r.plain.ID)); rec.Code >= 400 {
-				t.Fatalf("a user without a receiver: %d", rec.Code)
-			}
-			if rec := r.form(op.target(r.rcvID), r.ann, op.form(r, r.rcv.ID)); rec.Code >= 400 {
-				t.Fatalf("an admin: %d", rec.Code)
-			}
-		})
+		for n, recv := range radmReceivers {
+			t.Run(fmt.Sprintf("%s/%d", op.name, n), func(t *testing.T) {
+				r := newRadmWebWith(t, recv)
+				before := r.config(r.rcv.ID)
+				rec := r.form(op.target(r.rcvID), r.bob, op.form(r, r.rcv.ID))
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("a user on a receiving endpoint: %d", rec.Code)
+				}
+				if got, err := r.st.Endpoint(context.Background(), r.rcv.ID); err != nil || got.Config != before || !got.Enabled {
+					t.Fatalf("a refused change changed the endpoint: %v", err)
+				}
+				if rec := r.form(op.target(r.plainID), r.bob, op.form(r, r.plain.ID)); rec.Code >= 400 {
+					t.Fatalf("a user without a receiver: %d", rec.Code)
+				}
+				if rec := r.form(op.target(r.rcvID), r.ann, op.form(r, r.rcv.ID)); rec.Code >= 400 {
+					t.Fatalf("an admin: %d", rec.Code)
+				}
+			})
+		}
 	}
 }
 
 // TestReceiverAdminOnlyAC1UIImport: a user's import replacing a receiving
 // endpoint is refused and changes nothing; an admin's goes through.
 func TestReceiverAdminOnlyAC1UIImport(t *testing.T) {
-	r := newRadmWeb(t)
-	file := `{"hookwitness":2,"endpoints":[{"path":"/rcv","default":{"status":204},"forward":{"url":"https://receiver.test/in"},"rules":[],"checks":[],"vars":[],"schemas":[],"secrets":[]}]}`
+	for n, recv := range radmReceivers {
+		t.Run(fmt.Sprint(n), func(t *testing.T) { radmUIImport(t, recv) })
+	}
+}
+
+func radmUIImport(t *testing.T, recv url.Values) {
+	r := newRadmWebWith(t, recv)
+	file := `{"hookwitness":2,"endpoints":[{"path":"/rcv","default":{"status":204},"forward":{"url":"` + recv.Get("url") + `"},"rules":[],"checks":[],"vars":[],"schemas":[],"secrets":[]}]}`
 	f := url.Values{"op": {"import"}, "text": {file}, "path_0": {"/rcv"}, "replace_0": {"on"}}
 	before := r.config(r.rcv.ID)
 	rec := r.form("/admin/import", r.bob, f)
