@@ -239,3 +239,63 @@ func TestReceiverAdminOnlyAC1LoginOff(t *testing.T) {
 		}
 	}
 }
+
+// TestReceiverAdminOnlyAC1EveryChangingRouteClassified is AC-1: every route
+// that is not a GET is either covered by the matrix above (by the name of its
+// radmOps entry), or listed with the reason a user may use it on an endpoint
+// with a receiver, or is not about an endpoint's configuration. A new route
+// that changes an endpoint fails here until it is put in one of the three.
+func TestReceiverAdminOnlyAC1EveryChangingRouteClassified(t *testing.T) {
+	covered := map[string]string{
+		"PATCH /endpoints/{id}":                 "patch path",
+		"DELETE /endpoints/{id}":                "delete endpoint",
+		"PUT /endpoints/{id}/behaviour":         "put behaviour",
+		"PUT /endpoints/{id}/secrets/{name}":    "put secret",
+		"DELETE /endpoints/{id}/secrets/{name}": "delete secret",
+		"POST /endpoints/{id}/reset-counter":    "reset counter",
+		"POST /setup":                           "import replacing it",
+	}
+	userMay := map[string]string{
+		"POST /endpoints":                   "creates a new endpoint: it has no receiver",
+		"POST /endpoints/{id}/recheck":      "re-check stores verdicts, not configuration",
+		"POST /endpoints/{id}/schema-draft": "drafts a schema and stores nothing",
+		"DELETE /endpoints/{id}/requests":   "clearing requests is not configuration (kept for users)",
+		"PUT /requests/{id}/pin":            "a request's pin, not configuration",
+		"DELETE /requests/{id}/pin":         "a request's pin, not configuration",
+		"POST /requests/{id}/replays":       "admin only already, and it sends a request, changes no endpoint",
+		"PATCH /unmatched":                  "the Unmatched register's retention: it has no receiver",
+	}
+	notEndpoint := func(p string) bool {
+		return strings.HasPrefix(p, "/users") || strings.HasPrefix(p, "/me") || strings.HasPrefix(p, "/tokens")
+	}
+	ops := map[string]bool{}
+	for _, op := range radmOps() {
+		ops[op.name] = true
+	}
+	e := newEnv(t)
+	for _, r := range e.h.routes() {
+		if r.method == "GET" {
+			continue
+		}
+		key := r.method + " " + r.path
+		if name, ok := covered[key]; ok {
+			if !ops[name] {
+				t.Errorf("%s: no radmOps entry %q", key, name)
+			}
+			continue
+		}
+		if _, ok := userMay[key]; ok || notEndpoint(r.path) {
+			continue
+		}
+		t.Errorf("%s changes something and is neither in the receiver matrix nor listed as allowed for a user", key)
+	}
+	for key := range covered {
+		found := false
+		for _, r := range e.h.routes() {
+			found = found || r.method+" "+r.path == key
+		}
+		if !found {
+			t.Errorf("the matrix names %s, which is no route", key)
+		}
+	}
+}

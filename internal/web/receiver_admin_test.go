@@ -248,3 +248,119 @@ func TestReceiverAdminOnlyAC1UIDisabledControls(t *testing.T) {
 		t.Errorf("a user's Clear button: %q", tag)
 	}
 }
+
+// radmFormOp is one behaviour-page form post (op) that changes something. It
+// runs against an endpoint seeded by radmSeed.
+type radmFormOp struct {
+	name       string
+	form       func(r radmWeb, ep int64) url.Values
+	receiverOp bool // sets or removes a receiver: a user may not on any endpoint
+}
+
+// radmFwd is "on" where the endpoint has a receiver, so a rule's forward
+// switch is only asked for where it is valid.
+func radmFwd(r radmWeb, ep int64) []string {
+	if strings.Contains(r.config(ep), "\"url\"") {
+		return []string{"on"}
+	}
+	return []string{}
+}
+
+func radmFormOps() []radmFormOp {
+	v := func(r radmWeb, ep int64, f url.Values) url.Values { f.Set("v", r.version(ep)); return f }
+	rule := func(i, status string, fwd bool) func(r radmWeb, ep int64) url.Values {
+		return func(r radmWeb, ep int64) url.Values {
+			f := url.Values{"op": {"rule-save"}, "i": {i}, "when": {"every"}, "n": {"4"}, "do": {"reply"}, "status": {status}}
+			if fwd {
+				f["forward"] = radmFwd(r, ep)
+			}
+			return v(r, ep, f)
+		}
+	}
+	plain := func(f url.Values) func(r radmWeb, ep int64) url.Values {
+		return func(r radmWeb, ep int64) url.Values { return v(r, ep, f) }
+	}
+	return []radmFormOp{
+		{name: "rule new", form: rule("new", "500", false)},
+		{name: "rule new with forward switch", form: rule("new", "500", true)},
+		{name: "rule edit", form: rule("0", "502", false)},
+		{name: "rule edit forward switch", form: rule("0", "503", true)},
+		{name: "rule up", form: plain(url.Values{"op": {"rule-up"}, "i": {"1"}})},
+		{name: "rule down", form: plain(url.Values{"op": {"rule-down"}, "i": {"0"}})},
+		{name: "rule delete", form: plain(url.Values{"op": {"rule-del"}, "i": {"0"}})},
+		{name: "check new", form: plain(url.Values{"op": {"check-save"}, "i": {"new"}, "header": {"X-Env"}, "match": {"present"}})},
+		{name: "check edit", form: plain(url.Values{"op": {"check-save"}, "i": {"0"}, "header": {"X-Other"}, "match": {"present"}})},
+		{name: "check delete", form: plain(url.Values{"op": {"check-del"}, "i": {"0"}})},
+		{name: "required header new", form: plain(url.Values{"op": {"check-save"}, "i": {"new"}, "kind": {"header"}, "header": {"X-Req"}, "match": {"present"}})},
+		{name: "event", form: plain(url.Values{"op": {"event"}, "preset": {"custom"}, "event_from": {"header"}, "event_key": {"X-Event-Id"}})},
+		{name: "secret new", form: plain(url.Values{"op": {"secret-save"}, "i": {"new"}, "name": {"NEWKEY"}, "secret_kind": {"key"}, "value": {"whsec_test_new_1"}})},
+		{name: "secret replace", form: plain(url.Values{"op": {"secret-save"}, "i": {"0"}, "value": {"whsec_test_new_2"}})},
+		{name: "secret delete", form: plain(url.Values{"op": {"secret-del"}, "i": {"0"}})},
+		{name: "schema new", form: plain(url.Values{"op": {"schema-save"}, "i": {"new"}, "name": {"Other"}, "text": {"{\"type\":\"object\"}"}})},
+		{name: "schema edit", form: plain(url.Values{"op": {"schema-save"}, "i": {"0"}, "name": {"Body"}, "text": {"{\"type\":\"array\"}"}})},
+		{name: "schema delete", form: plain(url.Values{"op": {"schema-del"}, "i": {"0"}})},
+		{name: "variable edit", form: plain(url.Values{"op": {"var-save"}, "i": {"0"}, "name": {"TOKEN"}, "value": {"y"}})},
+		{name: "variable delete", form: plain(url.Values{"op": {"var-del"}, "i": {"0"}})},
+		{name: "default reply", form: plain(url.Values{"op": {"default"}, "status": {"201"}})},
+		{name: "receiver set", receiverOp: true, form: plain(url.Values{"op": {"receiver"}, "url": {"https://changed.example.net/in"}})},
+		{name: "receiver remove", receiverOp: true, form: plain(url.Values{"op": {"receiver-del"}})},
+	}
+}
+
+// radmSeed gives the endpoint two rules (the first with the forward switch
+// where it has a receiver), a check, a secret, a schema and a variable, by the
+// admin, so every edit and delete above has something to act on.
+func radmSeed(t *testing.T, r radmWeb, ep int64, reg string) {
+	t.Helper()
+	for _, f := range []url.Values{
+		{"op": {"rule-save"}, "i": {"new"}, "when": {"every"}, "n": {"2"}, "do": {"reply"}, "status": {"500"}, "forward": radmFwd(r, ep)},
+		{"op": {"rule-save"}, "i": {"new"}, "when": {"every"}, "n": {"3"}, "do": {"reply"}, "status": {"501"}},
+		{"op": {"check-save"}, "i": {"new"}, "header": {"X-Seed"}, "match": {"present"}},
+		{"op": {"secret-save"}, "i": {"new"}, "name": {"SEED"}, "secret_kind": {"key"}, "value": {"whsec_test_seed_1"}},
+		{"op": {"schema-save"}, "i": {"new"}, "name": {"Body"}, "text": {"{\"type\":\"object\"}"}},
+		{"op": {"var-save"}, "i": {"new"}, "name": {"TOKEN"}, "value": {"x"}},
+	} {
+		f.Set("v", r.version(ep))
+		if rec := r.form("/admin/e/"+reg+"/behaviour", r.ann, f); rec.Code != http.StatusSeeOther {
+			t.Fatalf("seed %s: %d %s", f.Get("op"), rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestReceiverAdminOnlyAC1UIBehaviourForms is AC-1 for every form of the
+// behaviour page that changes the configuration (rules and their forward
+// switch, checks, required headers, the event order, secrets, schemas,
+// variables, the default reply, the receiver itself), posted by hand as a
+// crafted request: a user's post on an endpoint with a receiver is 403 and
+// stores nothing; an admin's goes through; a user on an endpoint without a
+// receiver is unchanged (except setting a receiver, which stays admin-only).
+func TestReceiverAdminOnlyAC1UIBehaviourForms(t *testing.T) {
+	for _, op := range radmFormOps() {
+		for n, recv := range radmReceivers {
+			t.Run(fmt.Sprintf("%s/%d", op.name, n), func(t *testing.T) {
+				r := newRadmWebWith(t, recv)
+				radmSeed(t, r, r.rcv.ID, r.rcvID)
+				radmSeed(t, r, r.plain.ID, r.plainID)
+				target := func(reg string) string { return "/admin/e/" + reg + "/behaviour" }
+				before := r.config(r.rcv.ID)
+				if rec := r.form(target(r.rcvID), r.bob, op.form(r, r.rcv.ID)); rec.Code != http.StatusForbidden {
+					t.Fatalf("a user on a receiving endpoint: %d", rec.Code)
+				}
+				if r.config(r.rcv.ID) != before {
+					t.Fatal("a refused post changed the stored configuration")
+				}
+				if !op.receiverOp {
+					if rec := r.form(target(r.plainID), r.bob, op.form(r, r.plain.ID)); rec.Code != http.StatusSeeOther {
+						t.Fatalf("a user without a receiver: %d %s", rec.Code, rec.Body.String())
+					}
+				}
+				if rec := r.form(target(r.rcvID), r.ann, op.form(r, r.rcv.ID)); rec.Code != http.StatusSeeOther {
+					t.Fatalf("an admin: %d %s", rec.Code, rec.Body.String())
+				}
+				if r.config(r.rcv.ID) == before {
+					t.Fatal("an admin's post changed nothing")
+				}
+			})
+		}
+	}
+}
