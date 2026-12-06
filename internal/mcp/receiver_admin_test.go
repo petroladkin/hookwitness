@@ -2,21 +2,71 @@ package mcp
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/petroladkin/hookwitness/internal/access"
+	"github.com/petroladkin/hookwitness/internal/api"
+	"github.com/petroladkin/hookwitness/internal/live"
+	"github.com/petroladkin/hookwitness/internal/secret"
 	"github.com/petroladkin/hookwitness/internal/store"
 )
+
+// newKeepServer is newTokenServer with the server's default retention set,
+// which set_retention needs to prune.
+func newKeepServer(t *testing.T) *tokenServer {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(context.Background(), filepath.Join(dir, "hw.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	keys, _ := secret.Load("", filepath.Join(dir, "hw.db.key"))
+	auth := access.New(st, keys, "")
+	u, err := st.AddUser(context.Background(), "ann", store.RoleAdmin, auth.HashPassword("correct horse battery"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := api.New(st, live.New(), log, api.Options{Prefix: "/admin", Reserved: "/admin", MaxWait: time.Minute, Keys: keys, Keyring: keys,
+		Stop: make(chan struct{}), Version: "test", Access: auth, Keep: store.Keep{Normal: 1000, Anomalies: 1000}})
+	h := Handler(a, api.Base("/admin"), "test", log, nil, 0, auth)
+	verify := func(_ context.Context, _ string, r *http.Request) (*mcpauth.TokenInfo, error) {
+		id := access.From(r.Context())
+		if id == nil {
+			return nil, mcpauth.ErrInvalidToken
+		}
+		return &mcpauth.TokenInfo{UserID: "user:1", Extra: map[string]any{access.MCPExtra: id}}, nil
+	}
+	authed := mcpauth.RequireBearerToken(verify, &mcpauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+	mux := http.NewServeMux()
+	mux.Handle("/admin/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, _, err := auth.Bearer(r.Context(), r.Header.Get("Authorization")); err == nil && id != nil {
+			r = r.WithContext(access.With(r.Context(), id))
+		}
+		authed.ServeHTTP(w, r)
+	}))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(func() { h.CloseSessions(); srv.Close() })
+	return &tokenServer{srv, h, st, auth, u}
+}
 
 // TestReceiverAdminOnlyAC1Tools is AC-1 through MCP: login on, a user's token
 // cannot change an endpoint that has a receiver (the tool says
 // receiver_admin_only and nothing changes); an admin's can; an endpoint
 // without a receiver is the user's as before.
 func TestReceiverAdminOnlyAC1Tools(t *testing.T) {
-	ts := newTokenServer(t)
+	ts := newKeepServer(t)
 	bobU, err := ts.st.AddUser(context.Background(), "bob", store.RoleUser, ts.auth.HashPassword("correct horse battery"))
 	if err != nil {
 		t.Fatal(err)

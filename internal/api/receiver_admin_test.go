@@ -24,6 +24,8 @@ type radmEnv struct {
 func newRadmEnv(t *testing.T) radmEnv {
 	t.Helper()
 	e := newUsersEnv(t)
+	// The server's default retention, which a retention change prunes against.
+	e.h.o.Keep = store.Keep{Normal: 1000, Anomalies: 1000}
 	e.do("POST", "/users", `{"name":"ann","role":"admin","password":"admin-password-1234"}`)
 	ann := e.as(t, "ann", access.ViaSession)
 	e.call(ann, "POST", "/users", `{"name":"bob","password":"user-password-5678"}`)

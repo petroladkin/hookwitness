@@ -59,7 +59,7 @@ func radmUIOps() []radmUIOp {
 			return url.Values{"op": {"default"}, "status": {"204"}, "v": {r.version(ep)}}
 		}},
 		{"variable", beh, func(r radmWeb, ep int64) url.Values {
-			return url.Values{"op": {"var-save"}, "i": {"0"}, "name": {"TOKEN"}, "value": {"x"}, "v": {r.version(ep)}}
+			return url.Values{"op": {"var-save"}, "i": {"new"}, "name": {"TOKEN"}, "value": {"x"}, "v": {r.version(ep)}}
 		}},
 		{"reset counter", beh, func(r radmWeb, ep int64) url.Values { return url.Values{"op": {"counter-reset"}} }},
 		{"switch", func(reg string) string { return "/admin/e/" + reg + "/switch" }, func(r radmWeb, ep int64) url.Values {
