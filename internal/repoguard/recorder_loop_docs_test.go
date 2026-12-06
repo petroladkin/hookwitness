@@ -72,3 +72,51 @@ func TestRecorderLoopRuleDocsAC4Ukrainian(t *testing.T) {
 		[]string{"не ", "ніколи", "жодн"},
 		[]string{"ловить", "лов", "виявля", "розпізна", "відхиля", "зупиня"})
 }
+
+// checkLoopRuleMore asserts the rest of the rule: a receiver at an endpoint
+// that itself has a receiver (and at the endpoint itself) is refused, and a
+// forward that reaches the server's own admin or such an endpoint is
+// answered 508 with the kind loop at forward time. Robust to wording: each
+// claim is a set of word groups that one sentence must satisfy together.
+func checkLoopRuleMore(t *testing.T, page string, endpoint, receiver, refused, owns, itself []string, status string, loop, forwardTime []string) {
+	t.Helper()
+	sens := sentencesOf(page)
+	has := func(pred func(string) bool) bool {
+		for _, s := range sens {
+			if pred(s) {
+				return true
+			}
+		}
+		return false
+	}
+	// AC-4: an endpoint that already has a receiver is no receiver.
+	if !has(func(s string) bool {
+		return anyOf(s, endpoint...) && anyOf(s, receiver...) && anyOf(s, refused...) && (anyOf(s, owns...) || strings.Count(s, receiver[0]) >= 2)
+	}) {
+		t.Errorf("no sentence says a receiver at an endpoint that itself has a receiver is refused (words %v, %v, %v)", endpoint, receiver, refused)
+	}
+	if !has(func(s string) bool { return anyOf(s, itself...) && anyOf(s, refused...) && anyOf(s, receiver...) }) {
+		t.Errorf("no sentence says an endpoint cannot be its own receiver (words %v)", itself)
+	}
+	// AC-4: at forward time the answer is 508 with kind loop.
+	if !has(func(s string) bool { return strings.Contains(s, status) && anyOf(s, loop...) }) {
+		t.Errorf("no sentence names the %s answer and the loop kind", status)
+	}
+	if !has(func(s string) bool { return strings.Contains(s, status) && anyOf(s, forwardTime...) }) {
+		t.Errorf("no sentence ties %s to the moment of forwarding (words %v)", status, forwardTime)
+	}
+}
+
+func TestRecorderLoopRuleDocsAC4EndpointWithReceiverEnglish(t *testing.T) {
+	checkLoopRuleMore(t, read(t, "../../docs/recorder.md"),
+		[]string{"endpoint"}, []string{"receiver"}, []string{"refus", "reject", "not saved", "cannot be saved", "does not save", "will not save", "not allowed"},
+		[]string{"has a", "have a", "with a", "forwards", "already", "that forward"},
+		[]string{"itself", "its own"}, "508", []string{"loop"}, []string{"forward", "sent", "send", "dial"})
+}
+
+func TestRecorderLoopRuleDocsAC4EndpointWithReceiverUkrainian(t *testing.T) {
+	checkLoopRuleMore(t, read(t, "../../docs/uk/recorder.md"),
+		[]string{"ендпоінт", "кінцев"}, []string{"отримув"}, []string{"відмов", "відхил", "не зберіга", "не можна зберегти", "не буде збережен", "заборон"},
+		[]string{"має", "мають", "вже", "з отримувачем", "пересилає"},
+		[]string{"себе", "сам ", "самого", "самому", "саме"}, "508", []string{"loop", "петл", "цикл"}, []string{"пересил", "надсил", "forward", "відправ"})
+}
