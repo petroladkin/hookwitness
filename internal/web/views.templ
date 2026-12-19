@@ -213,11 +213,11 @@ templ endpointsPage(nav navView, d endpointsDialog) {
 									<td class="when">{ lastSeen(e.LastAt) }</td>
 									<td class="acts">
 										<div class="row-acts">
-											@switchForm(nav.registerURL(e.ID), e.Path, e.Enabled, nav.Prefix+"/")
+											@switchForm(nav.registerURL(e.ID), e.Path, e.Enabled, nav.Prefix+"/", nav.Limited && receiverOf(e.Config) != "")
 											<a class="btn quiet" href={ templ.SafeURL(nav.registerURL(e.ID) + "/behaviour") }>Behaviour</a>
 											@clearForm(nav, e.ID, nav.Prefix+"/", e.Path, e.Kept.Pinned)
 											<form method="post" action={ templ.SafeURL(nav.registerURL(e.ID) + "/delete") } data-confirm={ "Delete " + e.Path + " and its " + strconv.Itoa(e.Count) + " requests?" }>
-												<button class="btn quiet" type="submit">Delete</button>
+												<button class="btn quiet" type="submit" disabled?={ nav.Limited && receiverOf(e.Config) != "" } title={ deleteTitle(nav.Limited && receiverOf(e.Config) != "") }>Delete</button>
 											</form>
 										</div>
 									</td>
@@ -335,7 +335,7 @@ templ importDialog(nav navView, v importView) {
 }
 
 // switchForm turns an endpoint off or on; the switch shows its state.
-templ switchForm(base, path string, enabled bool, next string) {
+templ switchForm(base, path string, enabled bool, next string, locked bool) {
 	<form method="post" action={ templ.SafeURL(base + "/switch") }>
 		<input type="hidden" name="enabled" value={ strconv.FormatBool(!enabled) }/>
 		<input type="hidden" name="next" value={ next }/>
@@ -345,6 +345,11 @@ templ switchForm(base, path string, enabled bool, next string) {
 			role="switch"
 			aria-checked={ strconv.FormatBool(enabled) }
 			aria-label={ "Catching at " + path }
+			disabled?={ locked }
+			if locked {
+				title="Only an admin can change an endpoint that has a receiver."
+			}
+			else
 			if enabled {
 				title="On: catching. Turn off to send this path's requests to Unmatched."
 			} else {
@@ -383,17 +388,22 @@ templ registerPage(nav navView, reg registerView, ex *exhibitView) {
 				if reg.ID == store.Unmatched {
 					@clearForm(nav, reg.ID, reg.Base, "Unmatched", reg.Keeps.Pinned)
 				} else {
-					@switchForm(reg.Base, reg.Path, reg.Enabled, reg.Base)
+					@switchForm(reg.Base, reg.Path, reg.Enabled, reg.Base, regLocked(nav, reg))
 					@clearForm(nav, reg.ID, reg.Base, reg.Path, reg.Keeps.Pinned)
 					<a class="btn" href={ templ.SafeURL(reg.Base + "/behaviour") }>Behaviour</a>
 				}
-				<a class="btn" href={ templ.SafeURL(reg.Base + "?retention") }>Retention</a>
+				if !regLocked(nav, reg) {
+					<a class="btn" href={ templ.SafeURL(reg.Base + "?retention") }>Retention</a>
+				}
 				<a class="btn" href={ templ.SafeURL(reg.Base + "?report") }>Report</a>
 				if reg.ID != store.Unmatched {
 					<a class="btn" href={ templ.SafeURL(reg.Base + "?draft") }>Draft schema</a>
 				}
 			</div>
 		</div>
+		if regLocked(nav, reg) {
+			<p class="note locked-note">Only an admin can change this endpoint, because it has a receiver: its behaviour, secrets, on/off switch, retention and path stay as they are. You can still read, clear, re-check and report its requests.</p>
+		}
 		<section class="strip" aria-label="Arrivals over the last 2 min">
 			<canvas id="trace" aria-hidden="true" data-marks={ reg.Base + "/marks" }></canvas>
 			<div class="legend">
@@ -476,7 +486,7 @@ templ registerPage(nav navView, reg registerView, ex *exhibitView) {
 		if reg.Replay != nil {
 			@replayDialog(*reg.Replay)
 		}
-		if reg.Retain != nil {
+		if reg.Retain != nil && !regLocked(nav, reg) {
 			@retentionDialog(*reg.Retain)
 		}
 	}
@@ -1288,8 +1298,10 @@ templ behaviourPage(nav navView, b behaviourView) {
 					@toolbar(b, "check-new", "New check") {
 						<p class="note">Required headers refuse a request without them. Authorization and JSON Schema checks record a verdict on every request and refuse only when enforced. Refused requests are not counted.</p>
 						<p class="note event-line">
-							Event id: <b>{ b.Config.EventWords() }</b> ·
-							<a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=event") }>Edit</a>
+							Event id: <b>{ b.Config.EventWords() }</b>
+							if !b.Locked {
+								· <a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=event") }>Edit</a>
+							}
 						</p>
 					}
 					@checkList(b)
@@ -1326,7 +1338,7 @@ templ behaviourPage(nav navView, b behaviourView) {
 						<form class="counter" id="counter" method="post" action={ templ.SafeURL(b.Base + "/behaviour") }>
 							<input type="hidden" name="op" value="counter-reset"/>
 							<span class="note"><b class="big">{ i64(b.Counter) }</b> counted since the reset · { clockText(b.StartedAt, b.Now) }</span>
-							<button class="btn quiet" type="submit">Reset counter and clock</button>
+							<button class="btn quiet" type="submit" disabled?={ b.Locked }>Reset counter and clock</button>
 						</form>
 					}
 					@ruleList(b)
@@ -1345,10 +1357,13 @@ templ toolbar(b behaviourView, edit, label string) {
 		<div class="toolbar-note">
 			{ children... }
 		</div>
-		if label != "" {
+		if label != "" && !b.Locked {
 			<a class="btn solid" href={ templ.SafeURL(b.Base + "/behaviour?tab=" + tabOf(edit) + "&edit=" + edit) }>{ label }</a>
 		}
 	</div>
+	if b.Locked {
+		<p class="note locked-note">Only an admin can change an endpoint that has a receiver (see the Receiver tab): nothing on this page can be edited from your account.</p>
+	}
 	if b.NoDraft != "" {
 		<p class="error banner" role="alert">No draft: { b.NoDraft }.</p>
 	} else if b.Error != "" && b.Editor == nil {
@@ -1367,12 +1382,14 @@ templ rowActions(b behaviourView, kind string, i, n int, move bool) {
 	<form class="acts" method="post" action={ templ.SafeURL(b.Base + "/behaviour") }>
 		<input type="hidden" name="i" value={ strconv.Itoa(i) }/>
 		<input type="hidden" name="v" value={ b.Version }/>
-		<a class="btn quiet" href={ templ.SafeURL(b.Base + "/behaviour?tab=" + tabOf(kind) + "&edit=" + kind + "-" + strconv.Itoa(i)) }>Edit</a>
-		if move {
-			<button class="btn quiet" type="submit" name="op" value={ kind + "-up" } disabled?={ i == 0 } aria-label="Move up">↑</button>
-			<button class="btn quiet" type="submit" name="op" value={ kind + "-down" } disabled?={ i == n-1 } aria-label="Move down">↓</button>
+		if !b.Locked {
+			<a class="btn quiet" href={ templ.SafeURL(b.Base + "/behaviour?tab=" + tabOf(kind) + "&edit=" + kind + "-" + strconv.Itoa(i)) }>Edit</a>
 		}
-		<button class="btn quiet" type="submit" name="op" value={ kind + "-del" } data-confirm={ "Delete " + kind + " " + strconv.Itoa(i+1) + "?" }>Delete</button>
+		if move {
+			<button class="btn quiet" type="submit" name="op" value={ kind + "-up" } disabled?={ b.Locked || i == 0 } aria-label="Move up">↑</button>
+			<button class="btn quiet" type="submit" name="op" value={ kind + "-down" } disabled?={ b.Locked || i == n-1 } aria-label="Move down">↓</button>
+		}
+		<button class="btn quiet" type="submit" name="op" value={ kind + "-del" } disabled?={ b.Locked } data-confirm={ "Delete " + kind + " " + strconv.Itoa(i+1) + "?" }>Delete</button>
 	</form>
 }
 
@@ -1399,7 +1416,11 @@ templ ruleList(b behaviourView) {
 		<p class="help">The first rule whose condition holds decides; the rest are skipped.</p>
 	}
 	if asksToWait(b.Config) {
-		<p class="help">A reply here sends <code>Retry-After</code>. <a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=check-new&kind=backoff") }>Add a check that the sender waits</a>: a retry that comes earlier fails it.</p>
+		if b.Locked {
+			<p class="help">A reply here sends <code>Retry-After</code>.</p>
+		} else {
+			<p class="help">A reply here sends <code>Retry-After</code>. <a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=check-new&kind=backoff") }>Add a check that the sender waits</a>: a retry that comes earlier fails it.</p>
+		}
 	}
 }
 
@@ -1459,7 +1480,9 @@ templ secretList(b behaviourView) {
 						} else {
 							<b class="unset">not set</b> · 
 						}
-						if len(b.Config.SecretUsers(sc.Name)) == 0 {
+						if len(b.Config.SecretUsers(sc.Name)) == 0 && b.Locked {
+							not used
+						} else if len(b.Config.SecretUsers(sc.Name)) == 0 {
 							not used: <a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=check-new&secret=" + sc.Name) }>add a check</a>
 						} else {
 							{ secretUse(b.Config, sc.Name) }
@@ -1468,12 +1491,13 @@ templ secretList(b behaviourView) {
 					<form class="acts" method="post" action={ templ.SafeURL(b.Base + "/behaviour") }>
 						<input type="hidden" name="i" value={ strconv.Itoa(i) }/>
 						<input type="hidden" name="v" value={ b.Version }/>
-						if sc.Set() {
+						if b.Locked {
+						} else if sc.Set() {
 							<a class="btn quiet" href={ templ.SafeURL(b.Base + "/behaviour?tab=secrets&edit=secret-" + strconv.Itoa(i)) }>Replace</a>
 						} else {
 							<a class="btn quiet" href={ templ.SafeURL(b.Base + "/behaviour?tab=secrets&edit=secret-" + strconv.Itoa(i)) }>Set value</a>
 						}
-						<button class="btn quiet" type="submit" name="op" value="secret-del" data-confirm={ "Delete secret " + sc.Name + "?" }>Delete</button>
+						<button class="btn quiet" type="submit" name="op" value="secret-del" disabled?={ b.Locked } data-confirm={ "Delete secret " + sc.Name + "?" }>Delete</button>
 					</form>
 				</li>
 			}
@@ -1491,7 +1515,9 @@ templ schemaList(b behaviourView) {
 					<span class="no">{ strconv.Itoa(i + 1) }</span>
 					<span class="what">
 						<b>{ sc.Name }</b> · { schemaDraft(sc.Text) } · { size(int64(len(sc.Text))) } ·
-						if len(b.Config.SchemaUsers(sc.Name)) == 0 {
+						if len(b.Config.SchemaUsers(sc.Name)) == 0 && b.Locked {
+							not used
+						} else if len(b.Config.SchemaUsers(sc.Name)) == 0 {
 							not used: <a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=check-new&schema=" + sc.Name) }>add a check</a>
 						} else {
 							{ schemaUse(b.Config, sc.Name) }
@@ -1599,7 +1625,11 @@ templ receiverSummary(b behaviourView) {
 			if openRelay(b.Config) {
 				<p class="banner warn" role="note">
 					Anyone who reaches this endpoint's URL reaches the receiver, answers included.
-					<a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=check-new") }>Add an enforced authorization check</a>.
+					if b.Locked {
+						An admin can add one.
+					} else {
+						<a href={ templ.SafeURL(b.Base + "/behaviour?tab=checks&edit=check-new") }>Add an enforced authorization check</a>.
+					}
 				</p>
 			}
 			if b.MayForward {

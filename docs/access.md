@@ -94,13 +94,26 @@ before logging in comes back after it.
 There are two, and no other permissions:
 
 - **user**: does everything with endpoints (create, behaviour, secrets,
-  reports, clear, delete), changes their own password and manages their own
-  tokens;
+  reports, clear, delete) except changing one that has a receiver (below),
+  changes their own password and manages their own tokens;
 - **admin**: also adds, changes and removes users, sees and revokes
   everyone's tokens on the **Users** page, and sends
   [replays](replay.md#which-targets), which reach the server's own network.
 
 ![The users page](images/users.webp)
+
+Only an admin can change an endpoint that has a
+[receiver](recorder.md) (the API and MCP answer `403` with the code
+`receiver_admin_only`): its behaviour (checks, rules and their forward
+switch, the default reply), its secrets, its on/off switch, its retention,
+its path, its request counter, an import that replaces it, and deleting it.
+Without that rule a user could weaken the checks, turn the endpoint on or
+replace a signing key and so open the receiver to anyone who reaches the catch
+URL. In the web UI the controls are disabled for a user, with a line that
+says why. A user keeps what does not change the configuration: reading the
+endpoint and its requests, the live feed, reports, clearing its requests,
+re-check and pins; creating endpoints is unchanged, and so is everything
+while login is off or on an endpoint without a receiver.
 
 The last admin can be neither removed nor demoted: make another user an
 admin first. An admin can neither make themselves a user nor remove

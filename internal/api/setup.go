@@ -104,11 +104,17 @@ func (h *Handler) importSetup(w http.ResponseWriter, r *http.Request) {
 	res, status, err := h.ApplySetup(r, data, plan)
 	if err != nil {
 		code := "invalid_setup"
+		var re *receiverError
+		if errors.As(err, &re) && re.code != "" {
+			code = re.code
+		}
 		switch status {
 		case http.StatusConflict:
 			code = "duplicate_path"
 		case http.StatusForbidden:
-			code = "forbidden"
+			if re == nil || re.code == "" {
+				code = "forbidden"
+			}
 		case http.StatusInternalServerError:
 			h.fail(w, "import setup", err)
 			return
@@ -123,6 +129,7 @@ func (h *Handler) importSetup(w http.ResponseWriter, r *http.Request) {
 // (a target the policy refuses).
 type receiverError struct {
 	status int
+	code   string // the error code to answer with; "" by status
 	err    error
 }
 
@@ -137,11 +144,15 @@ func (h *Handler) receiverGuard(r *http.Request) func(path string, before, after
 		admin = false
 	}
 	return func(path string, before, after *emulate.Forward) error {
+		if !admin && before != nil {
+			// Replacing an endpoint that has a receiver, even by the same file.
+			return &receiverError{http.StatusForbidden, "receiver_admin_only", fmt.Errorf("%s: %s", path, ReceiverAdminOnly)}
+		}
 		if !forwardChanged(before, after) {
 			return nil
 		}
 		if !admin {
-			return &receiverError{http.StatusForbidden, fmt.Errorf("%s: %s", path, ForwardAdminOnly)}
+			return &receiverError{http.StatusForbidden, "", fmt.Errorf("%s: %s", path, ForwardAdminOnly)}
 		}
 		if after == nil {
 			return nil
@@ -155,7 +166,7 @@ func (h *Handler) receiverGuard(r *http.Request) func(path string, before, after
 			if strings.Contains(msg, "-replay-allow none") {
 				msg = "forwarding is off on this server (-replay-allow none)"
 			}
-			return &receiverError{http.StatusUnprocessableEntity, fmt.Errorf("%s: receiver: %s", path, msg)}
+			return &receiverError{http.StatusUnprocessableEntity, "", fmt.Errorf("%s: receiver: %s", path, msg)}
 		}
 		return nil
 	}
@@ -184,7 +195,7 @@ func (h *Handler) ApplyFile(r *http.Request, f setup.File, plan setup.Plan) ([]s
 	var inv *setup.InvalidError
 	switch {
 	case errors.As(err, &re):
-		return nil, re.status, re.err
+		return nil, re.status, re
 	case errors.Is(err, store.ErrDuplicatePath):
 		path, _, _ := strings.Cut(err.Error(), ": ")
 		return nil, http.StatusConflict, fmt.Errorf("%s is already an endpoint; nothing was imported. Replace its behaviour (on_conflict=replace; its requests stay) or change the path in the file", path)

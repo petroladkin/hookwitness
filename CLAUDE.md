@@ -104,7 +104,10 @@ kept with the request (`forwards`, its body's first 64 KiB), the sender
 leaving does not end it, 64 at once, `508` for a request back on the
 server's own forward; the same target policy as replay; only an admin
 changes a receiver once login is on (UI Receiver tab, API, MCP, setup
-import), with an open-relay warning; rows, the request page (Receiver
+import), and once login is on only an admin changes anything else on an
+endpoint that has a receiver (behaviour, secrets, on/off, retention, path,
+counter, deletion, an import replacing it; a user gets `403
+receiver_admin_only`, the UI disables the controls), with an open-relay warning; rows, the request page (Receiver
 section), reports, the API (`forward`, `forward=` filter,
 `/requests/{id}/forward`) and MCP show the receiver's side. Size limit:
 with `-max-db-size` the minute tick (and a body over 1 MiB at once) drops,

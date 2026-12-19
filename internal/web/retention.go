@@ -127,6 +127,9 @@ func (h *Handler) saveRetention(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, "retention", err)
 		return
 	}
+	if h.receiverLocked(w, r, ep) {
+		return
+	}
 	base := h.regPath(reg)
 	v := h.retentionDefaults(reg, ep.Kept, base)
 	v.NormalCount, v.NormalAge = r.PostFormValue("normal_count"), r.PostFormValue("normal_age")

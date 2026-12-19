@@ -146,6 +146,36 @@ func mayForward(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// ReceiverAdminOnly is the refusal of any change to an endpoint that has a
+// receiver by a user (error code receiver_admin_only), shared by the API,
+// MCP, the setup import and the UI: whoever changes such an endpoint could
+// open its receiver to anyone who reaches the catch URL.
+const ReceiverAdminOnly = "only an admin can change an endpoint that has a receiver (its behaviour, checks, secrets, on/off state, retention, path, " +
+	"counter or setup, or delete it): changing it can open the receiver to anyone who reaches the catch URL"
+
+// isUser reports whether the caller is a signed-in user who is not an admin
+// (login on); with login off nobody is.
+func isUser(r *http.Request) bool {
+	id := access.From(r.Context())
+	return id != nil && !id.Admin()
+}
+
+// HasReceiver reports whether a stored configuration has a receiver.
+func HasReceiver(config string) bool {
+	c, err := emulate.Parse(config)
+	return err == nil && c.Forward != nil
+}
+
+// receiverRefused answers 403 receiver_admin_only and returns true when the
+// caller is a user and the stored configuration has a receiver.
+func receiverRefused(w http.ResponseWriter, r *http.Request, config string) bool {
+	if isUser(r) && HasReceiver(config) {
+		WriteError(w, http.StatusForbidden, "receiver_admin_only", ReceiverAdminOnly, "")
+		return true
+	}
+	return false
+}
+
 // ForwardAdminOnly is the refusal of a forward change by a user.
 const ForwardAdminOnly = "only an admin can change where requests are forwarded (a receiver sends live traffic outward); " +
 	"a PUT replaces the whole behaviour, so send the stored forward unchanged to edit the rest"

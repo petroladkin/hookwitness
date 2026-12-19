@@ -389,6 +389,7 @@ func (h *Handler) nav(r *http.Request, current int64, onRegister bool) (navView,
 		if id := access.From(r.Context()); id != nil && id.Via == access.ViaSession {
 			v.User, v.Admin = id.Name, id.Admin()
 		}
+		v.Limited = on && !access.From(r.Context()).Admin()
 	}
 	return v, nil
 }
@@ -478,7 +479,13 @@ func (h *Handler) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err := h.store.DeleteEndpoint(r.Context(), id)
+	ep, err := h.store.Endpoint(r.Context(), id)
+	if err == nil && h.receiverLocked(w, r, ep) {
+		return
+	}
+	if err == nil {
+		err = h.store.DeleteEndpoint(r.Context(), id)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -503,6 +510,9 @@ func (h *Handler) switchEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ep, err := h.store.Endpoint(r.Context(), id)
+	if err == nil && h.receiverLocked(w, r, ep) {
+		return
+	}
 	if err == nil {
 		err = h.store.UpdateEndpoint(r.Context(), id, store.EndpointChange{Enabled: &on})
 	}
