@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"io"
 	"log/slog"
 	"net"
@@ -149,7 +150,10 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	if cfg.AdminAddr != "" {
 		reserved = ""
 	}
-	if cfg.Import != "" && !importSetup(ctx, st, cfg.Import, setup.Options{Reserved: reserved, MaxWait: cfg.MaxWait, Keep: store.Keep{Normal: cfg.Retention, Anomalies: cfg.RetentionAnomalies}}, log) {
+	self := selfguard.New(st, cfg.AdminPrefix, cfg.AdminAddr != "")
+	self.Listen(cfg.Addr, cfg.AdminAddr) // as configured; the bound addresses replace them once listening
+	if cfg.Import != "" && !importSetup(ctx, st, cfg.Import, setup.Options{Reserved: reserved, MaxWait: cfg.MaxWait, Keep: store.Keep{Normal: cfg.Retention, Anomalies: cfg.RetentionAnomalies},
+		Receivers: self.CheckFile}, log) {
 		return 1
 	}
 
@@ -187,6 +191,11 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		}
 	} else {
 		warnShadowedEndpoints(ctx, st, cfg.AdminPrefix, log)
+	}
+	if separate {
+		self.Listen(ln.Addr().String(), adminLn.Addr().String())
+	} else {
+		self.Listen(ln.Addr().String(), "")
 	}
 	schema, _ := st.SchemaVersion(ctx)
 	attrs := []any{"version", version.Version, "commit", version.Commit, "addr", ln.Addr().String()}
@@ -284,7 +293,8 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	replays := replay.New(st, log, replay.Options{Policy: cfg.ReplayAllow, MaxWait: cfg.MaxWait, Budget: catcher, Live: broker})
 	// Forwards share replay's target policy (-replay-allow) and the bytes
 	// budget; the catcher stops them with its own holds.
-	forwards := forward.New(log, forward.Options{Policy: cfg.ReplayAllow, MaxWait: cfg.MaxWait, Budget: catcher})
+	forwards := forward.New(log, forward.Options{Policy: cfg.ReplayAllow, MaxWait: cfg.MaxWait, Budget: catcher,
+		Loop: self.Dialed, Resolver: testResolver(getenv("HOOKWITNESS_TEST_RESOLVE"))})
 	catcher.Forward = forwards
 	if line, err := forwardNotice(ctx, st, cfg.ReplayAllow); err != nil {
 		log.Error("endpoints not read", "err", err)
@@ -305,7 +315,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		Prefix: cfg.AdminPrefix, Separate: separate, PublicURL: cfg.PublicURL, CatchAddr: ln.Addr().String(),
 		MaxBody: cfg.MaxBody, Retention: keep, Hosts: cfg.AdminHosts, MaxWait: cfg.MaxWait, Keys: keys,
 		Access: auth, Proxies: cfg.TrustedProxies, Replay: replays, MCPMaxSessions: cfg.MCPMaxSessions, MaxDBSize: cfg.MaxDBSize,
-		OIDC: providers, AdminURL: cfg.AdminOrigin(),
+		OIDC: providers, AdminURL: cfg.AdminOrigin(), Self: self,
 	})
 	ui.DiscoverProviders(ctx)
 	o := server.Options{DB: st, Log: log, AdminPrefix: cfg.AdminPrefix, Admin: ui, Catch: catcher}

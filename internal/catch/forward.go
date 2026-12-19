@@ -121,7 +121,7 @@ func (h *Handler) forwardToo(ctx context.Context, w http.ResponseWriter, r *http
 // default reply when the endpoint says so, else a gateway error naming the
 // failure (503 with Retry-After when forwards were busy).
 func (h *Handler) failureAnswer(req *store.Request, pl *plan, kind string) emulate.Rendered {
-	if pl.cfg.Forward.FallsBackToDefault() && kind != emulate.FailBusy {
+	if pl.cfg.Forward.FallsBackToDefault() && kind != emulate.FailBusy && kind != emulate.FailLoop {
 		if rendered, err := pl.cfg.Default.Render(pl.data); err == nil {
 			return rendered
 		} else {
@@ -130,6 +130,10 @@ func (h *Handler) failureAnswer(req *store.Request, pl *plan, kind string) emula
 	}
 	status := emulate.GatewayStatus(kind)
 	hs := []emulate.Header{{Name: "Content-Type", Value: "text/plain; charset=utf-8"}}
+	if kind == emulate.FailLoop {
+		return emulate.Rendered{Status: status, Headers: hs, Body: []byte("Hookwitness: " + strconv.Itoa(status) +
+			": the receiver is this server's own admin or an endpoint that forwards, so the request is not sent there (a loop).\n")}
+	}
 	if kind == emulate.FailBusy {
 		hs = append(hs, emulate.Header{Name: "Retry-After", Value: retryAfter})
 	}

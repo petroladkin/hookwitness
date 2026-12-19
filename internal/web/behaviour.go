@@ -310,7 +310,7 @@ func (h *Handler) editBehaviour(w http.ResponseWriter, r *http.Request) {
 		err = cfg.Validate(h.maxWait)
 	}
 	if err == nil && changed {
-		err = h.checkTarget(cfg.Forward)
+		err = h.checkTarget(ctx, ep.Path, cfg.Forward)
 	}
 	if err != nil {
 		var ed *editor

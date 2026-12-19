@@ -27,9 +27,12 @@ func forwardChanged(before, after *emulate.Forward) bool {
 }
 
 // checkTarget refuses, at save, a receiver the target policy would refuse.
-func (h *Handler) checkTarget(f *emulate.Forward) error {
+func (h *Handler) checkTarget(ctx context.Context, self string, f *emulate.Forward) error {
 	if f == nil {
 		return nil
+	}
+	if err := h.self.CheckReceiver(ctx, self, f, nil); err != nil {
+		return err
 	}
 	u, err := f.Target()
 	if err != nil {

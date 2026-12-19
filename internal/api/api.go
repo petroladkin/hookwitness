@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -52,6 +53,9 @@ type Options struct {
 	// Providers are the OpenID Connect providers configured: names, labels
 	// and issuers, nothing secret (GET /login/providers, identities).
 	Providers []Provider
+	// Self judges a receiver against this server's own listeners and
+	// endpoints at save; nil: none is refused for being this server.
+	Self *selfguard.Guard
 }
 
 // Handler serves the API. Create it with New.

@@ -15,7 +15,7 @@ import (
 )
 
 func (h *Handler) setupOptions() setup.Options {
-	return setup.Options{Reserved: h.o.Reserved, MaxWait: h.o.MaxWait, Keep: h.o.Keep}
+	return setup.Options{Reserved: h.o.Reserved, MaxWait: h.o.MaxWait, Keep: h.o.Keep, Receivers: h.o.Self.CheckFile}
 }
 
 // exportSetup answers the setup file of the endpoints named by id (all
@@ -190,6 +190,7 @@ func (h *Handler) ApplySetup(r *http.Request, data []byte, plan setup.Plan) ([]s
 func (h *Handler) ApplyFile(r *http.Request, f setup.File, plan setup.Plan) ([]setup.Result, int, error) {
 	o := h.setupOptions()
 	o.Receiver = h.receiverGuard(r)
+	o.Receivers = h.o.Self.CheckFile
 	res, err := setup.Apply(r.Context(), h.store, f, plan, o)
 	var re *receiverError
 	var inv *setup.InvalidError

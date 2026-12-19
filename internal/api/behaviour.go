@@ -146,7 +146,7 @@ func (h *Handler) putBehaviour(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), fieldOf(err))
 		return
 	}
-	if changed && !h.checkTarget(w, cfg.Forward) {
+	if changed && !h.checkTarget(w, r.Context(), ep.Path, cfg.Forward) {
 		return
 	}
 	if h.beforeSave != nil {
