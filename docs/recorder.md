@@ -93,7 +93,9 @@ A receiver at an endpoint of this server that has no receiver is fine: `/live` f
 
 Saving is not the only check: when a forward is sent, the address it dials (after the name is resolved) is compared with this process's listeners, and a forward that reaches the admin or an endpoint with a receiver is never sent, but answered `508` with the failure kind `loop`, also when the endpoint answers the default reply on failure.
 
-The server knows its external addresses from `-public-url` and `-admin-url`: a receiver written with one of them is judged by the same rules when you save it.
+The server knows its external addresses from `-public-url` and `-admin-url`: a receiver written with one of them is judged by the same rules when you save it and when a forward is sent.
+
+The same rules hold for a [setup file](sharing.md) that `serve -import` applies at every start: when an endpoint that another one in the file forwards to is given a receiver later, the next start refuses the file, so change the file with it.
 
 What is not caught: a loop through a proxy or a reverse proxy under any other name is not caught, because nothing in the address says it comes back to this server.
 

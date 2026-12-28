@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -49,5 +50,24 @@ func TestTestResolverOnlyTestNames(t *testing.T) {
 			t.Errorf("%q: warned %v, want %v", spec, got, want)
 		}
 		stop()
+	}
+}
+
+// At forward time the external address counts too: an endpoint renamed to the
+// path its own receiver names is a loop through the server's proxy.
+func TestForwardSelfGuardRenamedIntoALoop(t *testing.T) {
+	g := startGuard(t, "-public-url", "http://127.0.0.2:9")
+	id := g.endpoint("/a")
+	if code, out := g.putBehaviour(id, `{"forward":{"url":"http://127.0.0.2:9/b","on_failure":"default"}}`); code != 200 {
+		t.Fatal(code, out)
+	}
+	if code, _, out := g.do("PATCH", fmt.Sprintf("%s/endpoints/%d", g.api, id), `{"path":"/b"}`); code != 200 {
+		t.Fatal(code, out)
+	}
+	if code, _, out := g.do("POST", "http://"+g.catch+"/b", `{}`); code != http.StatusLoopDetected {
+		t.Errorf("%d %s, want 508", code, out)
+	}
+	if _, kind, line, found := g.lastForward(id); !found || kind != "loop" || line != "" {
+		t.Errorf("exchange found=%v kind=%q line=%q", found, kind, line)
 	}
 }

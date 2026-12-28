@@ -299,15 +299,20 @@ func (g *Guard) CheckFile(ctx context.Context, receivers map[string]*emulate.For
 }
 
 // Dialed refuses, at send time, a connection to a as the receiver at u when
-// it would reach this process's admin or an endpoint with a receiver. The
+// it would reach this process's admin or an endpoint with a receiver, or u is
+// written with the server's external address and names one. The
 // error wraps send.ErrLoop.
 func (g *Guard) Dialed(ctx context.Context, a netip.Addr, u *url.URL) error {
 	if g == nil {
 		return nil
 	}
 	_, port := send.Endpoint(u)
-	if err := g.judge(ctx, g.where(a, port, u), "", nil); err != nil {
-		return fmt.Errorf("%w: %s", send.ErrLoop, err)
+	// The external address too: an endpoint moved, or a receiver saved before
+	// -public-url was set, was not judged at save.
+	for _, r := range []reach{g.external(u), g.where(a, port, u)} {
+		if err := g.judge(ctx, r, "", nil); err != nil {
+			return fmt.Errorf("%w: %s", send.ErrLoop, err)
+		}
 	}
 	return nil
 }
