@@ -136,6 +136,9 @@ func (h *Handler) putBehaviour(w http.ResponseWriter, r *http.Request) {
 		cfg.Default.Status = 200 // as stored configurations read
 	}
 	changed := forwardChanged(stored.Forward, cfg.Forward)
+	if receiverRefused(w, r, ep.Config) {
+		return
+	}
 	if changed && !mayForward(w, r) {
 		return
 	}
@@ -251,6 +254,10 @@ func (h *Handler) putSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	var sealed emulate.Secret // sealed once: hashing a token is deliberately slow
 	cfg, ok := h.updateConfig(w, r, id, func(cfg *emulate.Config) bool {
+		if isUser(r) && cfg.Forward != nil {
+			WriteError(w, http.StatusForbidden, "receiver_admin_only", ReceiverAdminOnly, "")
+			return false
+		}
 		i := slices.IndexFunc(cfg.Secrets, func(s emulate.Secret) bool { return s.Name == name })
 		kind := in.Kind
 		if i >= 0 {
@@ -309,6 +316,10 @@ func (h *Handler) deleteSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("name")
 	_, ok = h.updateConfig(w, r, id, func(cfg *emulate.Config) bool {
+		if isUser(r) && cfg.Forward != nil {
+			WriteError(w, http.StatusForbidden, "receiver_admin_only", ReceiverAdminOnly, "")
+			return false
+		}
 		i := slices.IndexFunc(cfg.Secrets, func(s emulate.Secret) bool { return s.Name == name })
 		if i < 0 {
 			WriteError(w, http.StatusNotFound, "not_found", "no secret "+name, "")

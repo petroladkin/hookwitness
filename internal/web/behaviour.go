@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/petroladkin/hookwitness/internal/api"
 	"github.com/petroladkin/hookwitness/internal/emulate"
 	"github.com/petroladkin/hookwitness/internal/secret"
 	"github.com/petroladkin/hookwitness/internal/store"
@@ -30,6 +31,7 @@ type behaviourView struct {
 	// page was made, for "3 min ago".
 	StartedAt, Now time.Time
 	Config         emulate.Config // as stored
+	Locked         bool           // the viewer is a user and the endpoint has a receiver: read-only
 	MayForward     bool           // the viewer may change the receiver (an admin, or login off)
 	MaxWait        time.Duration
 	Version        string // of the stored configuration; every form sends it back
@@ -228,6 +230,10 @@ func (h *Handler) behaviourPage(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) showBehaviour(w http.ResponseWriter, r *http.Request, status int, v behaviourView) {
 	v.MayForward = h.mayForwardView(r.Context())
+	v.Locked = v.Config.Forward != nil && !v.MayForward
+	if v.Locked {
+		v.Editor = nil // a crafted ?edit= link opens nothing
+	}
 	nav, err := h.nav(r, v.ID, false)
 	if err != nil {
 		h.fail(w, "behaviour", err)
@@ -252,6 +258,9 @@ func (h *Handler) editBehaviour(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// The form is read before the endpoint: a sender can hold it back until
+	// the endpoint has a receiver, and the check must see that.
+	r.PostFormValue("op")
 	ctx := r.Context()
 	ep, err := h.store.Endpoint(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -274,6 +283,10 @@ func (h *Handler) editBehaviour(w http.ResponseWriter, r *http.Request) {
 	}
 
 	op := r.PostFormValue("op")
+	if stored.Forward != nil && !h.mayReplay(ctx) {
+		refuse(http.StatusForbidden, "receiver", api.ReceiverAdminOnly, nil)
+		return
+	}
 	if op != "counter-reset" && r.PostFormValue("v") != configVersion(ep.Config) {
 		refuse(http.StatusConflict, op, changedElsewhere, nil)
 		return

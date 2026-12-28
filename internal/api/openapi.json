@@ -287,6 +287,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReceiverAdminOnly"
           }
         }
       },
@@ -309,6 +312,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReceiverAdminOnly"
           }
         }
       }
@@ -464,7 +470,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "Login is on, the caller is not an admin, and the PUT adds, changes or removes `forward` (`forbidden`). A PUT replaces the whole behaviour: send the stored `forward` unchanged to edit the rest.",
+            "description": "Login is on and the caller is a user, not an admin. On an endpoint that has a receiver any PUT is refused (`receiver_admin_only`): only an admin changes an endpoint with a receiver, its rules and their forward switch included. On an endpoint without one, a PUT that adds `forward` is refused (`forbidden`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -551,6 +557,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReceiverAdminOnly"
           }
         }
       },
@@ -583,6 +592,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReceiverAdminOnly"
           }
         }
       }
@@ -640,6 +652,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ReceiverAdminOnly"
           }
         }
       }
@@ -2235,7 +2250,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "Login is on, the caller is not an admin, and the file adds, changes or removes an endpoint's receiver (`forbidden`); nothing was imported.",
+            "description": "Login is on and the caller is a user, not an admin. A file that replaces an endpoint that already has a receiver is refused as a whole (`receiver_admin_only`): only an admin changes an endpoint with a receiver. A file that adds a receiver is refused too (`forbidden`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2730,7 +2745,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "A machine-readable code: not_found, invalid, duplicate_path, stale_version, version_required, conflict, secret_in_use, unknown_field, bad_json, unsupported_media_type, not_an_image, not_kept, too_large, unauthorized, invalid_token, forbidden, session_required, login_off, exists, last_admin, self_demotion, self_removal, busy, internal."
+                "description": "A machine-readable code: not_found, invalid, duplicate_path, stale_version, version_required, conflict, secret_in_use, unknown_field, bad_json, unsupported_media_type, not_an_image, not_kept, too_large, unauthorized, invalid_token, forbidden, receiver_admin_only, session_required, login_off, exists, last_admin, self_demotion, self_removal, busy, internal. receiver_admin_only (403): login is on, the caller is a user, not an admin, and the endpoint has a receiver; only an admin changes such an endpoint (behaviour, secrets, on/off, retention, path, counter, an import replacing it, deletion)."
               },
               "message": {
                 "type": "string",
@@ -5314,6 +5329,16 @@
             }
           }
         },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ReceiverAdminOnly": {
+        "description": "Login is on, the caller is a user, not an admin, and the endpoint has a receiver: only an admin changes an endpoint with a receiver (`receiver_admin_only`). Nothing was changed. Endpoints without a receiver are unchanged.",
         "content": {
           "application/json": {
             "schema": {

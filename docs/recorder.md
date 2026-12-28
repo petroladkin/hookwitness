@@ -109,9 +109,12 @@ no enforced authorization check. Add one, such as the
 [provider's signature](authorization.md), so that only the real sender gets
 through.
 
-With login on, only an **admin** can set, change or remove a receiver, in
-the UI, the API, MCP and setup imports. Users see it, and edit the rest of
-the behaviour.
+With login on, only an **admin** can set, change or remove a receiver, and
+only an admin changes anything else on an endpoint that has one (checks,
+rules, secrets, on/off, retention, path, deletion), in the UI, the API, MCP
+and setup imports: the API and MCP answer `receiver_admin_only` (see
+[Roles](access.md#roles)). Users see the endpoint and its requests, and keep
+reading, reports, clearing and re-check.
 
 Forwards follow the same target policy as replays,
 [`-replay-allow`](replay.md#which-targets): link-local and cloud metadata

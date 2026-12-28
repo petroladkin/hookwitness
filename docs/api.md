@@ -73,6 +73,7 @@ naming the limit. See [MCP](agents.md#mcp).
 | 401 | `unauthorized`, `invalid_token` | login is on and the request has no credentials, or a token that is not valid |
 | 403 | `cross_origin` | a write from a web page on another site |
 | 403 | `forbidden`, `session_required` | only an admin may do this; managing tokens and users needs a login, not a token |
+| 403 | `receiver_admin_only` | login is on and the endpoint has a receiver: only an admin changes an endpoint with a receiver (its behaviour, secrets, on/off, retention, path, counter, an import replacing it, deletion); with no receiver or login off nothing changes |
 | 404 | `not_found` | no such endpoint, secret, request or route |
 | 409 | `duplicate_path`, `secret_in_use`, `conflict` | the path is taken; the secret is used by a check; too many concurrent changes |
 | 409 | `exists`, `last_admin`, `self_demotion`, `self_removal`, `login_off` | a user or token name is taken; the change would leave no admin; an admin would make themselves a user or remove themselves; there are no users yet |
@@ -493,10 +494,14 @@ integration](recorder.md)).
 - A rule's `"forward": true` lets the receiver get the requests it takes
   too, while the sender gets the rule's answer; otherwise they are not
   forwarded.
-- Once login is on, a `PUT` (or a setup import) that adds, changes or
-  removes `forward` needs an admin: `403 forbidden`, nothing changed. A PUT
-  replaces the whole behaviour, so send the stored `forward` unchanged to
-  edit the rest. `422 invalid` (field `forward`) for a URL with a query or
+- Once login is on, a `PUT` (or a setup import) that adds `forward` to an
+  endpoint needs an admin: `403 forbidden`, nothing changed. On an endpoint
+  that already has a receiver only an admin changes anything about it: every
+  `PUT` of its behaviour, secrets, `PATCH`, `DELETE`, `reset-counter` and an
+  import that replaces it answers `403 receiver_admin_only` to a user (a
+  receiver is where live traffic leaves the server, and a user could open it
+  wider by weakening checks or switching it on), the MCP tools pass the same
+  code; reading, clearing requests and re-check stay a user's. `422 invalid` (field `forward`) for a URL with a query or
   a user name, a timeout out of range, or a target the policy refuses
   (`-replay-allow`, link-local and cloud-metadata addresses; `none` turns
   forwarding off).

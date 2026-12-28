@@ -115,8 +115,8 @@ func TestReceiverNeedsAdmin(t *testing.T) {
 		strings.Contains(page, ">Edit receiver</a>") || !strings.Contains(page, "<code>https://receiver.test/in</code>") {
 		t.Fatal("a user's receiver tab")
 	}
-	// A user's other edits stand; removing it does not.
-	if rec := e.form(base, bob, url.Values{"op": {"default"}, "status": {"204"}, "v": {version()}}); rec.Code != http.StatusSeeOther {
+	// On an endpoint with a receiver a user changes nothing, the rest included.
+	if rec := e.form(base, bob, url.Values{"op": {"default"}, "status": {"204"}, "v": {version()}}); rec.Code != http.StatusForbidden {
 		t.Fatalf("a user edits the default: %d %q", rec.Code, errorOf(rec.Body.String()))
 	}
 	if rec := e.form(base, bob, url.Values{"op": {"receiver-del"}, "v": {version()}}); rec.Code != http.StatusForbidden {
