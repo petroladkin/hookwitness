@@ -348,12 +348,12 @@ templ switchForm(base, path string, enabled bool, next string, locked bool) {
 			disabled?={ locked }
 			if locked {
 				title="Only an admin can change an endpoint that has a receiver."
-			}
-			else
-			if enabled {
-				title="On: catching. Turn off to send this path's requests to Unmatched."
 			} else {
-				title="Off: requests go to Unmatched. Turn on to catch them here again."
+				if enabled {
+					title="On: catching. Turn off to send this path's requests to Unmatched."
+				} else {
+					title="Off: requests go to Unmatched. Turn on to catch them here again."
+				}
 			}
 		>
 			<i aria-hidden="true"></i>
