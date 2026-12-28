@@ -36,7 +36,7 @@ to add it; pick by how the server runs:
   ```yaml
   services:
     hookwitness:
-      image: ghcr.io/petroladkin/hookwitness:0.2
+      image: ghcr.io/petroladkin/hookwitness:0.3
       ports: ["8080:8080"]
       volumes: ["hookwitness:/data"]
       environment:
@@ -215,7 +215,7 @@ docker run -d --name hookwitness -p 127.0.0.1:8080:8080 -v hookwitness:/data \
   -e HOOKWITNESS_OIDC_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com \
   -e HOOKWITNESS_OIDC_GOOGLE_CLIENT_SECRET_FILE=/run/secrets/google \
   -e HOOKWITNESS_OIDC_GOOGLE_ALLOWED_DOMAINS=example.com \
-  ghcr.io/petroladkin/hookwitness:0.2
+  ghcr.io/petroladkin/hookwitness:0.3
 ```
 
 | Variable | Meaning |

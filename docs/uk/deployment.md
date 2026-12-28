@@ -9,20 +9,20 @@
 <!-- docs-check: skip: starts a container; scripts/docker-smoke.sh runs this command in CI -->
 ```sh
 docker run -d --name hookwitness -p 127.0.0.1:8080:8080 -v hookwitness:/data \
-  ghcr.io/petroladkin/hookwitness:0.2
+  ghcr.io/petroladkin/hookwitness:0.3
 ```
 
 Інтерфейс — на <http://127.0.0.1:8080/admin/>; вебхуки йдуть на будь-який
 інший шлях порту 8080. Образи зібрано для linux/amd64 і linux/arm64, з такими
 тегами:
 
-- `:0.2` (його вживають ці сторінки) іде за найновішим релізом 0.2.x:
+- `:0.3` (його вживають ці сторінки) іде за найновішим релізом 0.3.x:
   виправлення, без несумісних змін;
-- `:X.Y.Z`, наприклад `:0.2.0`, — один реліз, він ніколи не змінюється;
+- `:X.Y.Z`, наприклад `:0.3.0`, — один реліз, він ніколи не змінюється;
 - `:latest` — найновіший реліз, хоч якої версії;
 - `:edge` іде за гілкою розробки, без жодних обіцянок.
 
-Кандидати в релізи (`:0.2.0-rc.1`) мають лише власний тег.
+Кандидати в релізи (`:0.3.0-rc.1`) мають лише власний тег.
 
 ### Тримайте дані в томі
 
@@ -49,7 +49,7 @@ docker run -d --name hookwitness -p 127.0.0.1:8080:8080 -v hookwitness:/data \
 ```yaml
 services:
   hookwitness:
-    image: ghcr.io/petroladkin/hookwitness:0.2
+    image: ghcr.io/petroladkin/hookwitness:0.3
     ports: ["127.0.0.1:8080:8080"]
     volumes: ["hookwitness:/data"]
     restart: unless-stopped
@@ -64,7 +64,7 @@ volumes:
 - Має перевірку здоров'я (`hookwitness health`, що питає `/healthz`);
   `docker ps` її показує.
 - Несе підписане походження збірки (provenance) і SBOM:
-  `gh attestation verify oci://ghcr.io/petroladkin/hookwitness:0.2 --owner petroladkin`.
+  `gh attestation verify oci://ghcr.io/petroladkin/hookwitness:0.3 --owner petroladkin`.
 - `make image` збирає його локально; `make image-smoke` запускає той самий
   сценарій, що й CI.
 
@@ -141,7 +141,7 @@ Ctrl-C або SIGTERM зупиняє сервер акуратно: запити
 <!-- docs-check: skip: needs the server stopped and a container; tested by the store and command tests -->
 ```sh
 docker stop hookwitness
-docker run --rm -v hookwitness:/data ghcr.io/petroladkin/hookwitness:0.2 db compact -db /data/hookwitness.db
+docker run --rm -v hookwitness:/data ghcr.io/petroladkin/hookwitness:0.3 db compact -db /data/hookwitness.db
 docker start hookwitness
 ```
 
@@ -196,7 +196,7 @@ API і MCP. Задайте `HOOKWITNESS_ADMIN_ADDR`, щоб дати адмін�
 docker run -d --name hookwitness -p 8080:8080 -p 127.0.0.1:8081:8081 \
   -e HOOKWITNESS_ADMIN_ADDR=:8081 -e HOOKWITNESS_ADMIN_PREFIX=/ \
   -e HOOKWITNESS_PUBLIC_URL=http://hooks.example.com:8080 \
-  -v hookwitness:/data ghcr.io/petroladkin/hookwitness:0.2
+  -v hookwitness:/data ghcr.io/petroladkin/hookwitness:0.3
 ```
 
 Тоді інтерфейс за адресою <http://127.0.0.1:8081/>, API —
@@ -225,7 +225,19 @@ docker run -d --name hookwitness -p 8080:8080 -p 127.0.0.1:8081:8081 \
 binary»), тож повернення назад — це відновлення з копії.
 
 [Журнал змін](../../CHANGELOG.md) перелічує для кожної версії, що змінилося
-в API, параметрах і збережених даних. Від 0.1:
+в API, параметрах і збережених даних. Від 0.2:
+
+- Ендпоінт, який має отримувача, власне зберігання, ідентифікатор події чи
+  нові правила, експортується у файл налаштувань формату 2, а його 0.2
+  відхиляє. Файли, записані 0.2, імпортуються, як і раніше.
+- Аномалії (відповідь не 2xx, невдалий вердикт, повторна доставка)
+  зберігаються окремо від звичайних запитів, по 1000 найновіших кожних, тож
+  реєстр може тримати вдвічі більше, ніж раніше; `-retention-anomalies 0`
+  лишає одну смугу, як було ([Зберігання запитів](keeping.md)).
+- Запит, який сервер не може зберегти, отримує `503` із `Retry-After`, а не
+  `500`.
+
+Від 0.1 також:
 
 - Вхід, як і раніше, вимкнений до першого користувача; для сервера, який
   має лишатися відкритим на localhost, нічого не змінюється. Як його
@@ -238,8 +250,8 @@ binary»), тож повернення назад — це відновленн�
   відповідей](replies.md)).
 - Коли вхід увімкнено, повторювати запити може лише адміністратор
   (див. [Повтор запиту на ваш обробник](replay.md)).
-- Тег образу на цих сторінках змінюється з кожною мінорною версією (`:0.1`,
-  `:0.2`): тег на кшталт `:0.1` ніколи не переходить на наступну мінорну
+- Тег образу на цих сторінках змінюється з кожною мінорною версією (`:0.2`,
+  `:0.3`): тег на кшталт `:0.2` ніколи не переходить на наступну мінорну
   версію, тож оновлення — це зміна тегу.
 
 ## Завантажити бінарник
@@ -252,7 +264,7 @@ cgo) і нічого іншого не потребує.
 
 <!-- docs-check: skip: downloads from a published release -->
 ```sh
-v=0.2.0 os=linux arch=amd64   # os: linux or darwin; arch: amd64 or arm64
+v=0.3.0 os=linux arch=amd64   # os: linux or darwin; arch: amd64 or arm64
 base=https://github.com/petroladkin/hookwitness/releases/download/v$v
 curl -fsSLO "$base/hookwitness_${v}_${os}_${arch}.tar.gz"
 curl -fsSLO "$base/SHA256SUMS"
@@ -264,7 +276,7 @@ tar -xzf "hookwitness_${v}_${os}_${arch}.tar.gz"
 
 `SHA256SUMS` показує, що файл завантажився цілим. `gh attestation verify`
 ([GitHub CLI](https://cli.github.com/)) показує, що архів зібрав CI цього
-репозиторію з тегу релізу. `version` друкує тег і його коміт, `v0.2.0 (…)`.
+репозиторію з тегу релізу. `version` друкує тег і його коміт, `v0.3.0 (…)`.
 Далі покладіть бінарник у `PATH` і запустіть `hookwitness serve`, як у
 розділі [Збірка з вихідного коду](#збірка-з-вихідного-коду).
 

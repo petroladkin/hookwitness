@@ -2,8 +2,90 @@
 
 All notable changes to Hookwitness. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/): until 1.0, a minor version (0.2)
+[Semantic Versioning](https://semver.org/): until 1.0, a minor version (0.4)
 may change the API, the flags or the stored data, and says how here.
+
+## [0.3.0] - 2026-12-28
+
+A recorder in front of the real receiver, delivery verdicts, rules by time
+and state, retention for long captures, and sign-in through OpenID Connect
+providers.
+
+### Changed
+
+- The database is upgraded at start (migrations 10 to 15), one way: 0.2
+  refuses it afterwards. Back up the volume before upgrading.
+- Anomalies (requests not answered 2xx, with a failed verdict, or
+  redelivered) are kept apart from the normal ones, the newest 1000 of each
+  by default; `-retention-anomalies 0` keeps one lane as before.
+- Setup files that use anything new in 0.3 are format 2, which 0.2 refuses;
+  the others stay format 1.
+- A request the server cannot store is answered `503` with `Retry-After`
+  instead of `500`.
+
+### Recorder in the middle
+
+- An endpoint with a receiver passes each request on, byte for byte, answers
+  with the receiver's answer and keeps both sides. When the receiver fails,
+  the sender gets a gateway error or the endpoint's default reply.
+- Rules inject faults into the live traffic; a rule's switch lets the
+  receiver have the requests it takes too.
+- Once login is on, only an admin sets a receiver, and only an admin changes
+  anything else on an endpoint that has one (`403 receiver_admin_only`).
+- A receiver at the server's own admin or at an endpoint that forwards itself
+  is refused; a forward that would reach one is answered `508`.
+  `-replay-allow` bounds receivers as it bounds replays.
+
+### Delivery verdicts
+
+- An endpoint can name where the sender keeps its event id (presets for
+  GitHub, Stripe, Standard Webhooks and Svix). Three checks then judge the
+  deliveries: duplicates after a success, order, and retry backoff,
+  `Retry-After` included.
+- Retries are grouped by event on the register, the strip and in reports.
+
+### Rules by time and state
+
+- A window ("down for the first 30 s"), a flap in seconds or requests, a rate
+  limit with a block, and the first attempts of each event.
+- Templates get `RetryAfter`, `Elapsed` and `Attempt`. The counter's reset
+  also restarts the clock.
+
+### Keeping requests
+
+- Each endpoint can set its own count and age for normal requests and for
+  anomalies. A pinned request is never pruned.
+- `-max-db-size` limits the database: over it the oldest bodies go before
+  the requests themselves, anomalies last, pinned never. The endpoints page,
+  the API and MCP show the size, the limit and the volume's free space.
+
+### Sign-in and access
+
+- Sign-in through OpenID Connect providers (Google, Microsoft Entra ID, any
+  provider with discovery), next to passwords: `-oidc-providers` and
+  `-admin-url`. A user is linked by a verified email once; allowed domains
+  can create users. It stays off until a first admin exists.
+- The login limit counts an IPv6 client by its /64, and a successful login
+  clears only the failures against its own account.
+- A revoked token ends the live feeds, MCP waits and MCP sessions it opened.
+
+### Fixed
+
+- Under a steady stream of requests some were answered `500` and not kept: a
+  new database connection waited for writes in progress.
+- Replay reads the body only once it has a slot, never sends a
+  `Content-Length` beside a chunked body, and refuses Azure's metadata
+  address.
+- MCP imports setup files up to 16 MiB and caps an export at 4 MiB.
+- A live feed that a proxy cuts says so and keeps retrying instead of
+  reloading the page.
+- Large registers: the live feed and a time range read only their own rows.
+- New database files are private to their owner (0600).
+
+### Security
+
+- Built with Go 1.27.5 and go-jose 4.1.6, which fix known vulnerabilities in
+  Go's standard library and in the library that provider sign-in uses.
 
 ## [0.2.0] - 2026-10-21
 
@@ -154,5 +236,6 @@ The first release.
   it.
 - Documentation for every task in English and Ukrainian (`docs/`, `docs/uk/`).
 
+[0.3.0]: https://github.com/petroladkin/hookwitness/releases/tag/v0.3.0
 [0.2.0]: https://github.com/petroladkin/hookwitness/releases/tag/v0.2.0
 [0.1.0]: https://github.com/petroladkin/hookwitness/releases/tag/v0.1.0
