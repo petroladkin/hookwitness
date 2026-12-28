@@ -35,6 +35,11 @@ func (h *Handler) patchEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in, false) {
 		return
 	}
+	// Judged again on what is stored now: a sender can hold the body back
+	// until the endpoint has a receiver.
+	if ep, ok = h.endpoint(w, r); !ok || receiverRefused(w, r, ep.Config) {
+		return
+	}
 	if in.Path == nil && in.Enabled == nil && in.Retention == nil {
 		WriteError(w, http.StatusUnprocessableEntity, "invalid", "give the new path, enabled, retention, or several", "path")
 		return
@@ -145,7 +150,9 @@ func (h *Handler) resetCounter(w http.ResponseWriter, r *http.Request) {
 	if !ok || !decode(w, r, &struct{}{}, true) {
 		return
 	}
-	if receiverRefused(w, r, ep.Config) {
+	// Judged again on what is stored now: a sender can hold the body back
+	// until the endpoint has a receiver.
+	if ep, ok = h.endpoint(w, r); !ok || receiverRefused(w, r, ep.Config) {
 		return
 	}
 	if err := h.store.ResetCounter(r.Context(), ep.ID); err != nil {

@@ -117,6 +117,9 @@ func (h *Handler) saveRetention(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// The form is read before the endpoint: a sender can hold it back until
+	// the endpoint has a receiver, and the check must see that.
+	r.PostFormValue("op")
 	ctx := r.Context()
 	ep, err := h.store.Endpoint(ctx, reg)
 	if errors.Is(err, store.ErrNotFound) {
