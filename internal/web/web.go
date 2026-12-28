@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -35,6 +34,7 @@ import (
 	"github.com/petroladkin/hookwitness/internal/oidc"
 	"github.com/petroladkin/hookwitness/internal/replay"
 	"github.com/petroladkin/hookwitness/internal/secret"
+	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"github.com/petroladkin/hookwitness/internal/store"
 	"github.com/petroladkin/hookwitness/internal/version"
 )

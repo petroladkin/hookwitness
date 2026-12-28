@@ -34,6 +34,8 @@ type Guard struct {
 	prefix   string
 	separate bool
 
+	public, adminURL *url.URL // the server's external origins; nil when not set
+
 	mu sync.RWMutex
 	ls []listener
 }
@@ -42,6 +44,34 @@ type Guard struct {
 // says the admin has its own listener.
 func New(st *store.Store, prefix string, separate bool) *Guard {
 	return &Guard{st: st, prefix: strings.TrimRight(prefix, "/"), separate: separate}
+}
+
+// Origins tells the Guard the server's external addresses, -public-url and
+// -admin-url ("" when not set), before it is used: a receiver written with
+// one of them is this server too, reached through a proxy or a tunnel.
+func (g *Guard) Origins(public, admin string) {
+	if g == nil {
+		return
+	}
+	g.public, g.adminURL = parseOrigin(public), parseOrigin(admin)
+}
+
+func parseOrigin(s string) *url.URL {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	return u
+}
+
+// sameOrigin reports whether u has the scheme, host and port of o.
+func sameOrigin(o, u *url.URL) bool {
+	if o == nil || !strings.EqualFold(o.Scheme, u.Scheme) {
+		return false
+	}
+	oh, op := send.Endpoint(o)
+	uh, up := send.Endpoint(u)
+	return op == up && strings.EqualFold(strings.TrimSuffix(oh, "."), strings.TrimSuffix(uh, "."))
 }
 
 // Listen tells the Guard the catch listener's address and the admin's own
@@ -130,10 +160,7 @@ type reach struct {
 func (g *Guard) where(ip netip.Addr, port int, u *url.URL) reach {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	path := u.EscapedPath()
-	if path == "" {
-		path = "/"
-	}
+	path := pathOf(u)
 	for _, l := range g.ls {
 		if l.port != port || !l.reaches(ip) {
 			continue
@@ -141,12 +168,47 @@ func (g *Guard) where(ip netip.Addr, port int, u *url.URL) reach {
 		if l.admin {
 			return reach{own: true, admin: true}
 		}
-		// The prefix is the admin's on every listener: with an admin of its
-		// own it is only an unmatched path here, but no receiver belongs there.
-		if g.prefix != "" && (path == g.prefix || strings.HasPrefix(path, g.prefix+"/")) {
+		return g.caught(path)
+	}
+	return reach{}
+}
+
+func pathOf(u *url.URL) string {
+	if p := u.EscapedPath(); p != "" {
+		return p
+	}
+	return "/"
+}
+
+// caught is what a path on the catch listener reaches. The prefix is the
+// admin's on every listener: with an admin of its own it is only an unmatched
+// path here, but no receiver belongs there.
+func (g *Guard) caught(path string) reach {
+	if g.prefix != "" && (path == g.prefix || strings.HasPrefix(path, g.prefix+"/")) {
+		return reach{own: true, admin: true}
+	}
+	return reach{own: true, path: path}
+}
+
+// external is what u reaches when it is written with the server's external
+// address. Endpoint paths are appended to -public-url, so its own path is
+// taken off first; what lies beside that path is not this server's.
+func (g *Guard) external(u *url.URL) reach {
+	path := pathOf(u)
+	if sameOrigin(g.public, u) {
+		base := strings.TrimRight(g.public.EscapedPath(), "/")
+		if rest, ok := strings.CutPrefix(path, base); ok && (rest == "" || rest[0] == '/') {
+			if rest == "" {
+				rest = "/"
+			}
+			return g.caught(rest)
+		}
+	}
+	if sameOrigin(g.adminURL, u) {
+		if g.separate {
 			return reach{own: true, admin: true}
 		}
-		return reach{own: true, path: path}
+		return g.caught(path)
 	}
 	return reach{}
 }
@@ -198,8 +260,8 @@ func (g *Guard) judge(ctx context.Context, r reach, self string, pending map[str
 // CheckReceiver refuses, at save, a receiver that is this server's admin,
 // the endpoint at self itself, or an endpoint of this server that has a
 // receiver (pending: what a file being imported gives each path). It looks at
-// the address written in the URL: an IP literal or localhost; other names are
-// judged when the forward is sent.
+// the address written in the URL: the server's external addresses (Origins),
+// an IP literal or localhost; other names are judged when the forward is sent.
 func (g *Guard) CheckReceiver(ctx context.Context, self string, f *emulate.Forward, pending map[string]*emulate.Forward) error {
 	if g == nil || f == nil {
 		return nil
@@ -209,16 +271,16 @@ func (g *Guard) CheckReceiver(ctx context.Context, self string, f *emulate.Forwa
 		return nil // the target policy words this
 	}
 	host, port := send.Endpoint(u)
-	var ip netip.Addr
+	at := []reach{g.external(u)}
 	if a, err := netip.ParseAddr(host); err == nil {
-		ip = a
+		at = append(at, g.where(a, port, u))
 	} else if isLocalhost(host) {
-		ip = netip.MustParseAddr("127.0.0.1")
-	} else {
-		return nil
+		at = append(at, g.where(netip.MustParseAddr("127.0.0.1"), port, u))
 	}
-	if err := g.judge(ctx, g.where(ip, port, u), self, pending); err != nil {
-		return errors.New("receiver: " + err.Error())
+	for _, r := range at {
+		if err := g.judge(ctx, r, self, pending); err != nil {
+			return errors.New("receiver: " + err.Error())
+		}
 	}
 	return nil
 }

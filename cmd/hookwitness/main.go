@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"io"
 	"log/slog"
 	"net"
@@ -29,6 +28,7 @@ import (
 	"github.com/petroladkin/hookwitness/internal/oidc"
 	"github.com/petroladkin/hookwitness/internal/replay"
 	"github.com/petroladkin/hookwitness/internal/secret"
+	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"github.com/petroladkin/hookwitness/internal/send"
 	"github.com/petroladkin/hookwitness/internal/server"
 	"github.com/petroladkin/hookwitness/internal/setup"
@@ -151,6 +151,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		reserved = ""
 	}
 	self := selfguard.New(st, cfg.AdminPrefix, cfg.AdminAddr != "")
+	self.Origins(cfg.PublicURL, cfg.AdminURL)
 	self.Listen(cfg.Addr, cfg.AdminAddr) // as configured; the bound addresses replace them once listening
 	if cfg.Import != "" && !importSetup(ctx, st, cfg.Import, setup.Options{Reserved: reserved, MaxWait: cfg.MaxWait, Keep: store.Keep{Normal: cfg.Retention, Anomalies: cfg.RetentionAnomalies},
 		Receivers: self.CheckFile}, log) {
@@ -291,10 +292,14 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	catcher := &catch.Handler{Store: st, Live: broker, Log: log, MaxBody: cfg.MaxBody, MaxInFlight: cfg.MaxInFlight,
 		Retention: keep, MaxWait: cfg.MaxWait, Keys: keys}
 	replays := replay.New(st, log, replay.Options{Policy: cfg.ReplayAllow, MaxWait: cfg.MaxWait, Budget: catcher, Live: broker})
+	resolver := testResolver(getenv(testResolveEnv))
+	if resolver != nil {
+		log.Warn("tests only: forwards resolve names under .test from " + testResolveEnv)
+	}
 	// Forwards share replay's target policy (-replay-allow) and the bytes
 	// budget; the catcher stops them with its own holds.
 	forwards := forward.New(log, forward.Options{Policy: cfg.ReplayAllow, MaxWait: cfg.MaxWait, Budget: catcher,
-		Loop: self.Dialed, Resolver: testResolver(getenv("HOOKWITNESS_TEST_RESOLVE"))})
+		Loop: self.Dialed, Resolver: resolver})
 	catcher.Forward = forwards
 	if line, err := forwardNotice(ctx, st, cfg.ReplayAllow); err != nil {
 		log.Error("endpoints not read", "err", err)

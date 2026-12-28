@@ -106,8 +106,8 @@ server's own forward; a receiver at the admin, at the admin's own listener or
 at an endpoint that has a receiver (itself included) is refused at save, and
 a forward whose dialled address is this process's listener at such a target
 is answered `508` (kind `loop`) before any byte is sent (`internal/selfguard`;
-a proxy, a tunnel or an address outside the process's network namespace is not
-caught); the same target policy as replay; only an admin
+a proxy or a tunnel under a name other than `-public-url` / `-admin-url`, or an
+address outside the process's network namespace, is not caught); the same target policy as replay; only an admin
 changes a receiver once login is on (UI Receiver tab, API, MCP, setup
 import), and once login is on only an admin changes anything else on an
 endpoint that has a receiver (behaviour, secrets, on/off, retention, path,
@@ -326,10 +326,11 @@ that makes it false.
 - `internal/selfguard` — the loop rule of forwards: this process's listeners
   (as configured before they exist, as bound after), `CheckReceiver` /
   `CheckFile` at save (IP literals and localhost; the setup file's own
-  receivers count) and `Dialed` at send time (the address dialled, through
+  receivers count; `-public-url` and `-admin-url` are this server too) and
+  `Dialed` at send time (the address dialled, through
   `send.Options.Gate`; the error wraps `send.ErrLoop`, answered 508 kind
   `loop`). `HOOKWITNESS_TEST_RESOLVE=name=addr[,...]` is a test-only seam for
-  forwards' name resolution (`cmd/hookwitness/testresolve.go`).
+  forwards' name resolution, names under `.test` only, a warning at start (`cmd/hookwitness/testresolve.go`).
 - `internal/replay` — replays of caught requests: refuses bodies not kept
   whole, four at once, bodies held against `-max-inflight` (the catcher's
   `Reserve`/`Release`), the timeout, the record (`store` `replays`, newest

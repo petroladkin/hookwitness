@@ -81,9 +81,9 @@ At most 64 forwards run at once. A request that finds none free waits up to
 to a forwarding endpoint on Hookwitness's own forward connection is a loop
 and gets `508`.
 
-## A receiver is never this server
+## No loops back into this server
 
-A receiver cannot send requests back into the server that forwards them: that would loop, each pass holding another forward slot, or open the admin to anyone who knows a catch URL.
+A receiver cannot be this server's admin or an endpoint that forwards itself: that would loop, each pass holding another forward slot, or open the admin to anyone who knows a catch URL.
 
 A receiver under this server's admin prefix, or at the admin's own address (`-admin-addr`), is refused when you save it, through the UI, the API, MCP, a setup import and `serve -import`, with the reason.
 
@@ -93,9 +93,11 @@ A receiver at an endpoint of this server that has no receiver is fine: `/live` f
 
 Saving is not the only check: when a forward is sent, the address it dials (after the name is resolved) is compared with this process's listeners, and a forward that reaches the admin or an endpoint with a receiver is never sent, but answered `508` with the failure kind `loop`, also when the endpoint answers the default reply on failure.
 
-What is not caught: a loop through a proxy or a reverse proxy under another name is not caught, because nothing in the address says it comes back to this server.
+The server knows its external addresses from `-public-url` and `-admin-url`: a receiver written with one of them is judged by the same rules when you save it.
 
-A tunnel to this server, such as a public tunnel back to a catch URL, is not caught either, and neither is an address outside the process's network namespace (the host's address seen from inside a container, for example): such a loop nests up to the 64 forward slots, so give an endpoint that forwards an enforced authorization check.
+What is not caught: a loop through a proxy or a reverse proxy under any other name is not caught, because nothing in the address says it comes back to this server.
+
+A tunnel to this server under a name that is not its `-public-url` is not caught either, and neither is an address outside the process's network namespace (the host's address seen from inside a container, for example): such a loop nests up to the 64 forward slots, so give an endpoint that forwards an enforced authorization check.
 
 Replaying a caught request to this server's own endpoints works as before: replay has no loop rule.
 
