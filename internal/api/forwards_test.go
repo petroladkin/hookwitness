@@ -92,16 +92,17 @@ func TestForwardNeedsAdmin(t *testing.T) {
 	if rec := e.call(ann, "PUT", path, fwBody, "If-Match", tagOf()); rec.Code != 200 {
 		t.Fatalf("an admin adds: %d %s", rec.Code, rec.Body)
 	}
-	// The user edits the rest, sending the receiver back as read.
+	// A user cannot edit the rest either, even sending the receiver back as read.
 	read := e.call(bob, "GET", path, "")
 	sent := strings.Replace(read.Body.String(), `"status": 202`, `"status": 204`, 1)
-	if rec := e.call(bob, "PUT", path, sent, "If-Match", read.Header().Get("ETag")); rec.Code != 200 || e.stored(t, ep.ID).Default.Status != 204 {
-		t.Fatalf("a user keeps the receiver: %d %s", rec.Code, rec.Body)
+	wantError(t, e.call(bob, "PUT", path, sent, "If-Match", read.Header().Get("ETag")), http.StatusForbidden, "receiver_admin_only", "")
+	if e.stored(t, ep.ID).Default.Status == 204 {
+		t.Fatal("a refused PUT changed the behaviour")
 	}
 	for _, body := range []string{`{"default":{"status":200}}`, strings.Replace(fwBody, "receiver.test", "elsewhere.test", 1),
 		strings.Replace(fwBody, `"timeout_ms":5000`, `"timeout_ms":6000`, 1)} {
 		before := e.stored(t, ep.ID).String()
-		wantError(t, e.call(bob, "PUT", path, body, "If-Match", tagOf()), http.StatusForbidden, "forbidden", "forward")
+		wantError(t, e.call(bob, "PUT", path, body, "If-Match", tagOf()), http.StatusForbidden, "receiver_admin_only", "")
 		if e.stored(t, ep.ID).String() != before {
 			t.Fatal("a refused PUT changed the behaviour")
 		}
@@ -118,10 +119,8 @@ func TestForwardNeedsAdmin(t *testing.T) {
 	if rec := e.call(ann, "POST", "/setup", file); rec.Code != 201 {
 		t.Fatalf("import by an admin: %d %s", rec.Code, rec.Body)
 	}
-	// Re-importing the same receiver changes nothing: a user may.
-	if rec := e.call(bob, "POST", "/setup?on_conflict=replace", file); rec.Code != 200 {
-		t.Fatalf("a user re-imports it unchanged: %d %s", rec.Code, rec.Body)
-	}
+	// Re-importing the same receiver replaces a receiving endpoint: a user may not.
+	wantError(t, e.call(bob, "POST", "/setup?on_conflict=replace", file), http.StatusForbidden, "receiver_admin_only", "")
 	bad := strings.Replace(file, "receiver.test/x", "169.254.169.254/x", 1)
 	if rec := e.call(ann, "POST", "/setup?on_conflict=replace", bad); rec.Code != 422 || !strings.Contains(rec.Body.String(), "link-local") {
 		t.Fatalf("a refused target: %d %s", rec.Code, rec.Body)

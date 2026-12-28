@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -80,6 +81,22 @@ func (e *oidcEnv) addUser(t *testing.T, name, role, email string) store.User {
 func browser() *http.Client {
 	jar, _ := cookiejar.New(nil)
 	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// browserFrom is a browser whose requests carry X-Forwarded-For addr, for an
+// env whose proxies trust the loopback address (its own client address).
+func browserFrom(addr string) *http.Client {
+	b := browser()
+	b.Transport = forwardedFor{addr}
+	return b
+}
+
+type forwardedFor struct{ addr string }
+
+func (f forwardedFor) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("X-Forwarded-For", f.addr)
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 // result of a sign-in walked through by a browser.
@@ -184,6 +201,10 @@ func TestOIDCRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ann
+	// A refusal stays counted against its client address until the window
+	// ends (a login clears only its own account's failures), so each phase
+	// has a client address of its own; the last one is the loopback address.
+	e.h.proxies = access.Proxies{netip.MustParsePrefix("127.0.0.1/32")}
 	verified := oidctest.Ptr(true)
 	for _, c := range []struct {
 		reason string
@@ -207,7 +228,7 @@ func TestOIDCRefusals(t *testing.T) {
 		e.idp.AuthError("")
 		e.idp.SetForge(oidctest.Forge{})
 		c.setup()
-		got := e.signIn(t, browser(), "/admin/")
+		got := e.signIn(t, browserFrom("198.51.100.1"), "/admin/")
 		if got.status != c.status || !strings.Contains(got.body, c.msg) {
 			t.Errorf("%s: %d, %q not in the page", c.reason, got.status, c.msg)
 		}
@@ -223,7 +244,7 @@ func TestOIDCRefusals(t *testing.T) {
 	res, _ := b.PostForm(e.srv.URL+"/admin/oidc/test/start", url.Values{"next": {"/admin/"}})
 	res, _ = b.Get(res.Header.Get("Location"))
 	callback := res.Header.Get("Location")
-	res, _ = browser().Get(callback)
+	res, _ = browserFrom("198.51.100.2").Get(callback)
 	body, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 401 || !strings.Contains(string(body), "The sign-in took too long or was started in another tab") {
 		t.Fatalf("a callback without the flow cookie: %d", res.StatusCode)
@@ -259,9 +280,8 @@ func TestOIDCRefusals(t *testing.T) {
 	if res, _ := browser().PostForm(down.srv.URL+"/admin/login", url.Values{"name": {"ann"}, "password": {"a-password-of-the-test"}}); res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("a password login while the provider is down: %d", res.StatusCode)
 	}
-	// The sign-in in its own browser cleared this address's failures (a
-	// login does); the replay was one. Nine more fill the limit, the next is
-	// 429.
+	// This address has one failure, the replay (the phases above used other
+	// client addresses). Nine more fill the limit, the next is 429.
 	e.idp.AuthError("access_denied")
 	for i := range 9 {
 		if got := e.signIn(t, browser(), "/admin/"); got.status != 401 {

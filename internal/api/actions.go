@@ -24,12 +24,20 @@ func (h *Handler) patchEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if receiverRefused(w, r, ep.Config) {
+		return
+	}
 	var in struct {
 		Path      *string         `json:"path"`
 		Enabled   *bool           `json:"enabled"`
 		Retention json.RawMessage `json:"retention"`
 	}
 	if !decode(w, r, &in, false) {
+		return
+	}
+	// Judged again on what is stored now: a sender can hold the body back
+	// until the endpoint has a receiver.
+	if ep, ok = h.endpoint(w, r); !ok || receiverRefused(w, r, ep.Config) {
 		return
 	}
 	if in.Path == nil && in.Enabled == nil && in.Retention == nil {
@@ -111,6 +119,9 @@ func (h *Handler) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if receiverRefused(w, r, ep.Config) {
+		return
+	}
 	if err := h.store.DeleteEndpoint(r.Context(), ep.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		h.fail(w, "delete endpoint", err)
 		return
@@ -137,6 +148,11 @@ func (h *Handler) clearRequests(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) resetCounter(w http.ResponseWriter, r *http.Request) {
 	ep, ok := h.endpoint(w, r)
 	if !ok || !decode(w, r, &struct{}{}, true) {
+		return
+	}
+	// Judged again on what is stored now: a sender can hold the body back
+	// until the endpoint has a receiver.
+	if ep, ok = h.endpoint(w, r); !ok || receiverRefused(w, r, ep.Config) {
 		return
 	}
 	if err := h.store.ResetCounter(r.Context(), ep.ID); err != nil {

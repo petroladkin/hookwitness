@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/petroladkin/hookwitness/internal/api"
 	"github.com/petroladkin/hookwitness/internal/emulate"
 	"github.com/petroladkin/hookwitness/internal/store"
 )
@@ -26,9 +27,12 @@ func forwardChanged(before, after *emulate.Forward) bool {
 }
 
 // checkTarget refuses, at save, a receiver the target policy would refuse.
-func (h *Handler) checkTarget(f *emulate.Forward) error {
+func (h *Handler) checkTarget(ctx context.Context, self string, f *emulate.Forward) error {
 	if f == nil {
 		return nil
+	}
+	if err := h.self.CheckReceiver(ctx, self, f, nil); err != nil {
+		return err
 	}
 	u, err := f.Target()
 	if err != nil {
@@ -128,6 +132,16 @@ func defaultNote(c emulate.Config) string {
 // secondsOf is a duration in seconds for a placeholder: the default timeout.
 func secondsOf(maxWait time.Duration) string {
 	return strconv.FormatFloat(min(emulate.DefaultForwardTimeout, maxWait).Seconds(), 'f', -1, 64)
+}
+
+// receiverLocked answers 403 and returns true when the caller is a user (login
+// on) and the endpoint has a receiver: only an admin changes such an endpoint.
+func (h *Handler) receiverLocked(w http.ResponseWriter, r *http.Request, ep store.Endpoint) bool {
+	if api.HasReceiver(ep.Config) && !h.mayReplay(r.Context()) {
+		http.Error(w, api.ReceiverAdminOnly, http.StatusForbidden)
+		return true
+	}
+	return false
 }
 
 // mayForwardView says whether the page's viewer may change the receiver.

@@ -34,6 +34,7 @@ import (
 	"github.com/petroladkin/hookwitness/internal/oidc"
 	"github.com/petroladkin/hookwitness/internal/replay"
 	"github.com/petroladkin/hookwitness/internal/secret"
+	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"github.com/petroladkin/hookwitness/internal/store"
 	"github.com/petroladkin/hookwitness/internal/version"
 )
@@ -84,6 +85,7 @@ type Handler struct {
 	adminHost   string
 	assets      map[string]string // asset path -> content hash for cache busting
 	replay      *replay.Service   // sends caught requests to targets
+	self        *selfguard.Guard  // judges receivers at save
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -106,6 +108,9 @@ type Options struct {
 	// Replay sends caught requests to targets; nil: the default policy
 	// without a -max-inflight budget (tests).
 	Replay *replay.Service
+	// Self judges a receiver against this server's own listeners and
+	// endpoints at save; nil: none is refused for being this server.
+	Self *selfguard.Guard
 	// MCPMaxSessions caps the MCP sessions open at once; 0: no limit.
 	MCPMaxSessions int
 	// MaxDBSize is the database size limit, shown with the database's
@@ -200,7 +205,8 @@ func New(st *store.Store, broker *live.Broker, log *slog.Logger, o Options) *Han
 	}
 	h.replay = o.Replay
 	ao := api.Options{Prefix: prefix, Keep: o.Retention, Reserved: h.reserve, Catch: h.catch, MaxWait: h.maxWait, Stop: h.stop, Version: version.String(),
-		Access: o.Access, Replay: o.Replay, MaxDBSize: o.MaxDBSize}
+		Access: o.Access, Replay: o.Replay, MaxDBSize: o.MaxDBSize, Self: o.Self}
+	h.self = o.Self
 	for _, p := range o.OIDC {
 		ao.Providers = append(ao.Providers, api.Provider{Name: p.Name, Label: p.Label, Issuer: p.Issuer})
 	}
@@ -389,6 +395,7 @@ func (h *Handler) nav(r *http.Request, current int64, onRegister bool) (navView,
 		if id := access.From(r.Context()); id != nil && id.Via == access.ViaSession {
 			v.User, v.Admin = id.Name, id.Admin()
 		}
+		v.Limited = on && !access.From(r.Context()).Admin()
 	}
 	return v, nil
 }
@@ -478,7 +485,13 @@ func (h *Handler) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err := h.store.DeleteEndpoint(r.Context(), id)
+	ep, err := h.store.Endpoint(r.Context(), id)
+	if err == nil && h.receiverLocked(w, r, ep) {
+		return
+	}
+	if err == nil {
+		err = h.store.DeleteEndpoint(r.Context(), id)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -503,6 +516,9 @@ func (h *Handler) switchEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ep, err := h.store.Endpoint(r.Context(), id)
+	if err == nil && h.receiverLocked(w, r, ep) {
+		return
+	}
 	if err == nil {
 		err = h.store.UpdateEndpoint(r.Context(), id, store.EndpointChange{Enabled: &on})
 	}
@@ -730,7 +746,7 @@ func (h *Handler) row(req store.Request, n int, fresh bool) rowView {
 	}
 	// Retries group by the event when the endpoint names one, else by body.
 	if key, byEvent := req.RetryGroup(); len(key) > 0 {
-		v.Group = hex.EncodeToString(key[:6])
+		v.Group = retryGroup(key, byEvent)
 		if byEvent {
 			v.Delivery = req.Attempt
 		}

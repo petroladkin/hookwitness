@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -49,6 +50,10 @@ type Options struct {
 	Budget  Budget
 	// SlotWait is how long an exchange waits for a slot; 0 means SlotWait.
 	SlotWait time.Duration
+
+	// Loop, when set, judges each address dialled for a receiver at u: an
+	// error wrapping send.ErrLoop refuses it before any byte is sent.
+	Loop func(ctx context.Context, a netip.Addr, u *url.URL) error
 
 	// Tests: the resolver the sender uses, and the sender itself.
 	Resolver send.Resolver
@@ -174,6 +179,16 @@ func (s *Service) Exchange(ctx context.Context, f emulate.Forward, req Request) 
 		return s.failed(ex, req, nil, emulate.FailRefused, err.Error())
 	}
 	ex.Row.URL = u.String()
+	if s.o.Loop != nil {
+		// An address written in the URL that is this server's own is a loop
+		// whatever the policy thinks of it (0.0.0.0 included).
+		host, _ := send.Endpoint(u)
+		if a, err := netip.ParseAddr(host); err == nil {
+			if err := s.o.Loop(ctx, a, u); err != nil {
+				return s.failed(ex, req, u, emulate.FailLoop, strings.TrimPrefix(err.Error(), send.ErrLoop.Error()+": "))
+			}
+		}
+	}
 	if err := s.o.Policy.CheckURL(u); err != nil {
 		return s.failed(ex, req, u, emulate.FailRefused, policyWords(err))
 	}
@@ -207,6 +222,9 @@ func (s *Service) Exchange(ctx context.Context, f emulate.Forward, req Request) 
 	}
 	so := send.Options{URL: u, Timeout: timeout, MaxBody: MaxAnswer, Policy: s.o.Policy, InsecureTLS: f.InsecureTLS,
 		KeepHost: f.KeepHost, Resolver: s.o.Resolver}
+	if s.o.Loop != nil {
+		so.Gate = func(ctx context.Context, a netip.Addr) error { return s.o.Loop(ctx, a, u) }
+	}
 	var local string
 	so.OnConnect = func(a net.Addr) {
 		local = a.String()
@@ -241,6 +259,9 @@ func (s *Service) Exchange(ctx context.Context, f emulate.Forward, req Request) 
 
 	var se *send.Error
 	switch {
+	case errors.Is(sendErr, send.ErrLoop):
+		r.Line, r.Sent, r.Notes = "", nil, nil
+		return s.failed(ex, req, u, emulate.FailLoop, strings.TrimPrefix(sendErr.Error(), send.ErrLoop.Error()+": "))
 	case errors.Is(sendErr, send.ErrRefused):
 		// Refused on the address to dial: nothing was sent.
 		r.Line, r.Sent, r.Notes = "", nil, nil

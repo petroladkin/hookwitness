@@ -283,6 +283,7 @@
       });
     });
     const out = [...all.values()];
+    out.forEach((m) => (m.byEvent = m.group.startsWith("event:"))); // an event's attempts, not a body's deliveries
     out.forEach((m) => (m.selected = m.id === selected));
     return out.sort((a, b) => a.at - b.at);
   }

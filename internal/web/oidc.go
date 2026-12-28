@@ -178,7 +178,7 @@ func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, "sign-in", err)
 		return
 	}
-	h.limiter.Success(addr)
+	h.limiter.SuccessFor(addr, res.User.Name)
 	if res.Created {
 		h.log.Info("user added", "name", res.User.Name, "role", res.User.Role, "via", "oidc", "provider", p.Name, "email", email)
 	} else if res.Linked {

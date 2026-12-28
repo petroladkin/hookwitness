@@ -1,6 +1,7 @@
 package access
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"net/http"
@@ -26,7 +27,7 @@ type Limiter struct {
 	mu  sync.Mutex
 	// fails holds each address's failure times, oldest first; order lists
 	// the addresses by their first tracked failure, for eviction.
-	fails map[string][]time.Time
+	fails map[string][]failure
 	order []string
 	// pending counts each address's attempts allowed but not yet settled:
 	// they count against the limit, so a burst cannot pass Allow before any
@@ -34,12 +35,29 @@ type Limiter struct {
 	pending map[string]int
 }
 
+// failure is one failed attempt: when, and against which account. The name is
+// attacker-chosen, so only its SHA-256 digest is kept (fixed size, whatever
+// was typed); named false means no account.
+type failure struct {
+	at      time.Time
+	account [sha256.Size]byte
+	named   bool
+}
+
+// accountKey is the digest kept for an account name; named is false for "".
+func accountKey(account string) (d [sha256.Size]byte, named bool) {
+	if account == "" {
+		return d, false
+	}
+	return sha256.Sum256([]byte(account)), true
+}
+
 // NewLimiter returns a limiter; now is the clock (nil: time.Now).
 func NewLimiter(now func() time.Time) *Limiter {
 	if now == nil {
 		now = time.Now
 	}
-	return &Limiter{now: now, fails: map[string][]time.Time{}, pending: map[string]int{}}
+	return &Limiter{now: now, fails: map[string][]failure{}, pending: map[string]int{}}
 }
 
 // limitKey is what the limit counts addr under: an IPv6 address's /64,
@@ -57,10 +75,10 @@ func limitKey(addr string) string {
 }
 
 // recent drops the failures of addr older than the window; the lock is held.
-func (l *Limiter) recent(addr string, now time.Time) []time.Time {
+func (l *Limiter) recent(addr string, now time.Time) []failure {
 	fs := l.fails[addr]
 	i := 0
-	for i < len(fs) && now.Sub(fs[i]) >= FailureWindow {
+	for i < len(fs) && now.Sub(fs[i].at) >= FailureWindow {
 		i++
 	}
 	fs = fs[i:]
@@ -89,7 +107,7 @@ func (l *Limiter) Allow(addr string) (ok bool, wait time.Duration) {
 	if len(fs) < MaxFailures {
 		return false, time.Second
 	}
-	return false, fs[len(fs)-MaxFailures].Add(FailureWindow).Sub(now)
+	return false, fs[len(fs)-MaxFailures].at.Add(FailureWindow).Sub(now)
 }
 
 // settle ends one reserved attempt of addr; the lock is held.
@@ -110,8 +128,14 @@ func (l *Limiter) Release(addr string) {
 	l.settle(addr)
 }
 
-// Fail settles an allowed attempt as a failed login from addr.
-func (l *Limiter) Fail(addr string) {
+// Fail settles an allowed attempt as a failed login from addr against no
+// account.
+func (l *Limiter) Fail(addr string) { l.FailFor(addr, "") }
+
+// FailFor settles an allowed attempt as a failed login from addr against
+// account (the name as Auth.Login looks it up; "" is none), kept as a
+// digest.
+func (l *Limiter) FailFor(addr, account string) {
 	addr = limitKey(addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -124,7 +148,8 @@ func (l *Limiter) Fail(addr string) {
 		}
 		l.order = append(l.order, addr)
 	}
-	l.fails[addr] = append(l.recent(addr, now), now)
+	d, named := accountKey(account)
+	l.fails[addr] = append(l.recent(addr, now), failure{now, d, named})
 	if len(l.order) > 2*maxTracked { // drop names of addresses already forgotten
 		kept := l.order[:0]
 		for _, a := range l.order {
@@ -137,13 +162,38 @@ func (l *Limiter) Fail(addr string) {
 }
 
 // Success settles an allowed attempt as a login and clears addr's
-// failures (for IPv6, its /64's).
+// failures (for IPv6, its /64's), whichever account they were against.
 func (l *Limiter) Success(addr string) {
 	addr = limitKey(addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.settle(addr)
 	delete(l.fails, addr)
+}
+
+// SuccessFor settles an allowed attempt as a login as account from addr. It
+// clears only addr's failures against that account; every other failure stays
+// counted until its window ends: those against any other account, existing or
+// not, and those against no account (an invalid name, a provider refusal).
+// Accounts are compared by digest.
+func (l *Limiter) SuccessFor(addr, account string) {
+	addr = limitKey(addr)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.settle(addr)
+	fs := l.recent(addr, l.now())
+	d, named := accountKey(account)
+	kept := make([]failure, 0, len(fs))
+	for _, f := range fs {
+		if !(named && f.named && f.account == d) {
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == 0 {
+		delete(l.fails, addr)
+	} else {
+		l.fails[addr] = kept
+	}
 }
 
 // Proxies are the reverse proxies whose X-Forwarded-For is believed.

@@ -142,6 +142,10 @@ type Options struct {
 	// stored, inside the import's transaction (nil before: a new endpoint
 	// or none); an error refuses the whole import.
 	Receiver func(path string, before, after *emulate.Forward) error
+	// Receivers, when set, judges every receiver of the file at once, by
+	// path, before anything is written (a receiver may point at another
+	// endpoint of the same file); an error refuses the whole import.
+	Receivers func(ctx context.Context, receivers map[string]*emulate.Forward) error
 }
 
 // Parse reads and checks a setup file: the format marker and version,
@@ -173,7 +177,9 @@ func Parse(data []byte, o Options) (File, error) {
 		return File{}, errors.New("the setup file has no endpoints")
 	}
 	seen := map[string]bool{}
+	recv := map[string]*emulate.Forward{}
 	for _, e := range f.Endpoints {
+		recv[e.Path] = e.Forward
 		if msg := catch.CheckPath(o.Reserved, e.Path); msg != "" {
 			return File{}, fmt.Errorf("endpoint %q: %s", e.Path, msg)
 		}
@@ -183,6 +189,11 @@ func Parse(data []byte, o Options) (File, error) {
 		seen[e.Path] = true
 		if err := e.Config(nil).Validate(o.MaxWait); err != nil {
 			return File{}, fmt.Errorf("endpoint %s: %w", e.Path, err)
+		}
+	}
+	if o.Receivers != nil {
+		if err := o.Receivers(context.Background(), recv); err != nil {
+			return File{}, err
 		}
 	}
 	return f, nil
@@ -300,6 +311,15 @@ func Never(string) bool  { return false }
 func Apply(ctx context.Context, st Importer, f File, p Plan, o Options) ([]Result, error) {
 	if p.Replace == nil {
 		p.Replace = Never
+	}
+	if o.Receivers != nil {
+		recv := make(map[string]*emulate.Forward, len(f.Endpoints))
+		for _, e := range f.Endpoints {
+			recv[e.Path] = e.Forward
+		}
+		if err := o.Receivers(ctx, recv); err != nil {
+			return nil, &InvalidError{err}
+		}
 	}
 	items := make([]store.ImportItem, 0, len(f.Endpoints))
 	stored := make([]emulate.Config, len(f.Endpoints))

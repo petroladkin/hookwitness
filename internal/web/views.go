@@ -25,6 +25,7 @@ type navView struct {
 	NoLogin    bool   // login is off: every page says that anyone can use it
 	User       string // who is logged in; "" with login off
 	Admin      bool   // the logged-in user may manage users
+	Limited    bool   // login is on and the viewer is not an admin: an endpoint with a receiver is read-only
 	Bare       bool   // the login page: no endpoints, no addresses
 	Theme      string // this browser's choice: "light", "dark" or "" (auto)
 	Here       string // the page's own URL, where the theme switch comes back to
@@ -32,6 +33,18 @@ type navView struct {
 	// StorageWarnings are on every page.
 	Storage         *store.Storage
 	StorageWarnings []string
+}
+
+// regLocked reports whether the viewer, a user with login on, sees the
+// register's endpoint read-only because it has a receiver.
+func regLocked(nav navView, reg registerView) bool { return nav.Limited && reg.Receiver != "" }
+
+// deleteTitle is the Delete button's tooltip on the endpoints list.
+func deleteTitle(locked bool) string {
+	if locked {
+		return "Only an admin can delete an endpoint that has a receiver."
+	}
+	return ""
 }
 
 // registerView is one register: an endpoint's requests or the Unmatched ones.

@@ -81,6 +81,28 @@ At most 64 forwards run at once. A request that finds none free waits up to
 to a forwarding endpoint on Hookwitness's own forward connection is a loop
 and gets `508`.
 
+## No loops back into this server
+
+A receiver cannot be this server's admin or an endpoint that forwards itself: that would loop, each pass holding another forward slot, or open the admin to anyone who knows a catch URL.
+
+A receiver under this server's admin prefix, or at the admin's own address (`-admin-addr`), is refused when you save it, through the UI, the API, MCP, a setup import and `serve -import`, with the reason.
+
+A receiver at an endpoint of this server that already has a receiver is refused too, and an endpoint cannot be its own receiver: a receiver at the endpoint itself is refused, because the request would come back.
+
+A receiver at an endpoint of this server that has no receiver is fine: `/live` forwarding to `/mock`, as in the example above, saves and forwards.
+
+Saving is not the only check: when a forward is sent, the address it dials (after the name is resolved) is compared with this process's listeners, and a forward that reaches the admin or an endpoint with a receiver is never sent, but answered `508` with the failure kind `loop`, also when the endpoint answers the default reply on failure.
+
+The server knows its external addresses from `-public-url` and `-admin-url`: a receiver written with one of them is judged by the same rules when you save it and when a forward is sent.
+
+The same rules hold for a [setup file](sharing.md) that `serve -import` applies at every start: when an endpoint that another one in the file forwards to is given a receiver later, the next start refuses the file, so change the file with it.
+
+What is not caught: a loop through a proxy or a reverse proxy under any other name is not caught, because nothing in the address says it comes back to this server.
+
+A tunnel to this server under a name that is not its `-public-url` is not caught either, and neither is an address outside the process's network namespace (the host's address seen from inside a container, for example): such a loop nests up to the 64 forward slots, so give an endpoint that forwards an enforced authorization check.
+
+Replaying a caught request to this server's own endpoints works as before: replay has no loop rule.
+
 ## Timeouts
 
 A forward waits 30 seconds for the receiver by default, at most `-max-wait`.
@@ -109,9 +131,12 @@ no enforced authorization check. Add one, such as the
 [provider's signature](authorization.md), so that only the real sender gets
 through.
 
-With login on, only an **admin** can set, change or remove a receiver, in
-the UI, the API, MCP and setup imports. Users see it, and edit the rest of
-the behaviour.
+With login on, only an **admin** can set, change or remove a receiver, and
+only an admin changes anything else on an endpoint that has one (checks,
+rules, secrets, on/off, retention, path, deletion), in the UI, the API, MCP
+and setup imports: the API and MCP answer `receiver_admin_only` (see
+[Roles](access.md#roles)). Users see the endpoint and its requests, and keep
+reading, reports, clearing and re-check.
 
 Forwards follow the same target policy as replays,
 [`-replay-allow`](replay.md#which-targets): link-local and cloud metadata

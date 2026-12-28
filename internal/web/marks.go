@@ -61,8 +61,8 @@ func (h *Handler) marks(w http.ResponseWriter, r *http.Request) {
 	err = h.store.EachSelected(ctx, reg, store.Selection{From: from}, false, func(req store.Request) error {
 		v := rowView{TooLarge: req.TooLarge, Outcome: emulate.ParseOutcome(req.Outcome, req.Status)}
 		group := ""
-		if key, _ := req.RetryGroup(); len(key) > 0 {
-			group = hex.EncodeToString(key[:6])
+		if key, byEvent := req.RetryGroup(); len(key) > 0 {
+			group = retryGroup(key, byEvent)
 		}
 		out.Marks = append(out.Marks, []any{req.ID, req.ReceivedAt.UnixMilli(), req.Size, v.mark(), req.Verdict, group, req.Pinned})
 		return nil
@@ -83,4 +83,15 @@ func (h *Handler) marks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(out)
+}
+
+// retryGroup names a retry group in the register's rows and the strip's
+// marks: the key's first bytes in hex, "event:" before them when the group
+// is an event's attempts (the strip words its group label by that kind).
+func retryGroup(key []byte, byEvent bool) string {
+	g := hex.EncodeToString(key[:6])
+	if byEvent {
+		return "event:" + g
+	}
+	return g
 }
