@@ -288,7 +288,7 @@ SOFTWARE.
 
 ## github.com/go-jose/go-jose/v4
 
-Version v4.1.4, license Apache-2.0.
+Version v4.1.6, license Apache-2.0.
 
 ### LICENSE
 
