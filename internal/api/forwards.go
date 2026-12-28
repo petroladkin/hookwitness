@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -199,9 +200,13 @@ func behaviourWarnings(c emulate.Config) []string {
 
 // checkTarget refuses, at save, a receiver the target policy would refuse:
 // sending off, or a literal address that is never dialled.
-func (h *Handler) checkTarget(w http.ResponseWriter, f *emulate.Forward) bool {
+func (h *Handler) checkTarget(w http.ResponseWriter, ctx context.Context, self string, f *emulate.Forward) bool {
 	if f == nil {
 		return true
+	}
+	if err := h.o.Self.CheckReceiver(ctx, self, f, nil); err != nil {
+		WriteError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), "forward")
+		return false
 	}
 	u, err := f.Target()
 	if err == nil {

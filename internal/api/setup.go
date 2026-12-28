@@ -15,7 +15,7 @@ import (
 )
 
 func (h *Handler) setupOptions() setup.Options {
-	return setup.Options{Reserved: h.o.Reserved, MaxWait: h.o.MaxWait, Keep: h.o.Keep}
+	return setup.Options{Reserved: h.o.Reserved, MaxWait: h.o.MaxWait, Keep: h.o.Keep, Receivers: h.o.Self.CheckFile}
 }
 
 // exportSetup answers the setup file of the endpoints named by id (all

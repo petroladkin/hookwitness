@@ -34,6 +34,7 @@ import (
 	"github.com/petroladkin/hookwitness/internal/oidc"
 	"github.com/petroladkin/hookwitness/internal/replay"
 	"github.com/petroladkin/hookwitness/internal/secret"
+	"github.com/petroladkin/hookwitness/internal/selfguard"
 	"github.com/petroladkin/hookwitness/internal/store"
 	"github.com/petroladkin/hookwitness/internal/version"
 )
@@ -84,6 +85,7 @@ type Handler struct {
 	adminHost   string
 	assets      map[string]string // asset path -> content hash for cache busting
 	replay      *replay.Service   // sends caught requests to targets
+	self        *selfguard.Guard  // judges receivers at save
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -106,6 +108,9 @@ type Options struct {
 	// Replay sends caught requests to targets; nil: the default policy
 	// without a -max-inflight budget (tests).
 	Replay *replay.Service
+	// Self judges a receiver against this server's own listeners and
+	// endpoints at save; nil: none is refused for being this server.
+	Self *selfguard.Guard
 	// MCPMaxSessions caps the MCP sessions open at once; 0: no limit.
 	MCPMaxSessions int
 	// MaxDBSize is the database size limit, shown with the database's
@@ -200,7 +205,8 @@ func New(st *store.Store, broker *live.Broker, log *slog.Logger, o Options) *Han
 	}
 	h.replay = o.Replay
 	ao := api.Options{Prefix: prefix, Keep: o.Retention, Reserved: h.reserve, Catch: h.catch, MaxWait: h.maxWait, Stop: h.stop, Version: version.String(),
-		Access: o.Access, Replay: o.Replay, MaxDBSize: o.MaxDBSize}
+		Access: o.Access, Replay: o.Replay, MaxDBSize: o.MaxDBSize, Self: o.Self}
+	h.self = o.Self
 	for _, p := range o.OIDC {
 		ao.Providers = append(ao.Providers, api.Provider{Name: p.Name, Label: p.Label, Issuer: p.Issuer})
 	}
