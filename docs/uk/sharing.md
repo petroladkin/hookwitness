@@ -45,7 +45,11 @@
 }
 ```
 
-`"hookwitness": 1` позначає файл і його формат. Файл новішого Hookwitness,
+`"hookwitness": 1` позначає файл і його формат. Ендпоінт із власними лімітами
+зберігання ([Зберігання запитів](keeping.md)) несе їх у полі `retention`, і
+тоді файл має формат 2, який старші версії відхиляють; під час імпорту
+`retention` задається, а ендпоінт без нього отримує типові ліміти сервера,
+на який потрапляє. Файл новішого Hookwitness,
 файл із полем, якого цей не знає, або взагалі не файл налаштування
 відхиляється з повідомленням, що саме не так, і нічого не створюється.
 
@@ -141,7 +145,7 @@ curl -s -X POST 'http://127.0.0.1:8080/admin/api/v1/setup?on_conflict=replace' -
 ```sh
 docker run -d --name hookwitness -p 127.0.0.1:8080:8080 -v hookwitness:/data \
   -v "$PWD/payments-webhooks.hookwitness.json:/setup.json:ro" -e HOOKWITNESS_IMPORT=/setup.json \
-  ghcr.io/petroladkin/hookwitness:0.2
+  ghcr.io/petroladkin/hookwitness:0.3
 ```
 
 **На запущеному сервері:** `hookwitness apply <file>` робить те саме через
@@ -162,3 +166,8 @@ hookwitness apply -url http://127.0.0.1:8080 payments-webhooks.hookwitness.json
 
 AI-агент має те саме через MCP: `export_endpoint` і `import_endpoints`
 ([Тестування відправника з AI-агентом](agents.md)).
+
+Файл налаштування — щонайбільше 16 MiB, однаково в UI, API,
+`hookwitness apply` і MCP. Через MCP експорт видає щонайбільше 4 MiB: більше
+агент не втримає в пам'яті; більший файл завантажують через
+`GET <prefix>/api/v1/setup`.

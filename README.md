@@ -10,7 +10,7 @@ Catch webhooks, get a verdict, attach the evidence.
 <!-- docs-check: skip: starts a long-running container; scripts/docker-smoke.sh runs this command in CI -->
 ```sh
 docker run -d --name hookwitness -p 127.0.0.1:8080:8080 -v hookwitness:/data \
-  ghcr.io/petroladkin/hookwitness:0.2
+  ghcr.io/petroladkin/hookwitness:0.3
 ```
 
 <img src="docs/images/demo.gif" width="760" alt="A 20-second run: GitHub webhooks arrive live on the register; the third is answered 503 by a rule; one signed with the wrong secret turns red and its page says the signature does not match; then the report is downloaded and opened.">
@@ -25,10 +25,11 @@ docker run -d --name hookwitness -p 127.0.0.1:8080:8080 -v hookwitness:/data \
 
 Self-hosted: a container image, or one binary
 ([download](docs/deployment.md#download-a-binary) for Linux or macOS, or
-build it from source). **Status: 0.2.** The catcher, scripted replies,
+build it from source). **Status: 0.3.** The catcher, scripted replies,
 verdicts, reports, the REST API and the MCP server work, with users and
-login, replay and setup files; until 1.0, a minor version (0.3) may
-change the API or the flags, and the [changelog](CHANGELOG.md) says how.
+login, replay, setup files and a recorder in front of the real receiver;
+until 1.0, a minor version (0.4) may change the API or the flags, and the
+[changelog](CHANGELOG.md) says how.
 
 ## A short tour
 
@@ -82,6 +83,9 @@ the first admin, backups.
 - **[Authorization checks](docs/authorization.md)**: GitHub, Stripe, Standard
   Webhooks (Svix), generic HMAC, bearer, basic; a verdict per request, enforced
   if you want; write-only secrets.
+- **[Delivery checks](docs/delivery.md)**: a sender's duplicates, events out
+  of order and retries off its backoff schedule or before `Retry-After`,
+  judged against the earlier attempts of the same event.
 - **[JSON Schema checks](docs/schemas.md)**: the body against one schema, any
   of several, or one picked by the event's type; problems marked in the body;
   schemas drafted from caught bodies; images in the payload decoded.
@@ -96,6 +100,9 @@ the first admin, backups.
 - **[Replay](docs/replay.md)**: send a caught request byte for byte to your
   own handler and keep its answer, to tell a verification bug from bytes
   changed on the way.
+- **[Recorder in the middle](docs/recorder.md)**: pass a live integration's
+  requests on to the real receiver and keep both sides, with verdicts and
+  faults injected on live traffic.
 
 ## How it compares
 

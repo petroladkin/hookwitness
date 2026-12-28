@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -38,6 +39,10 @@ type Head struct {
 	Headers        []wire.Header
 }
 
+// ErrLoop wraps a refusal of an address that is this server's own (see
+// Options.Gate): the forward would loop.
+var ErrLoop = errors.New("loop")
+
 // Resolver looks a host name up; net.DefaultResolver is one.
 type Resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
@@ -53,6 +58,14 @@ type Options struct {
 	// KeepHost sends the received Host line as it is; by default its value
 	// becomes the target's host and port, in the same place.
 	KeepHost bool
+	// OnConnect, when set, is told the local address of the connection once
+	// it is open, before anything is written: a forward knows its own
+	// connections when they come back to the server (a loop).
+	OnConnect func(local net.Addr)
+
+	// Gate, when set, judges each address about to be dialled, after the
+	// policy; an error wrapping ErrLoop refuses it and nothing is dialled.
+	Gate func(ctx context.Context, a netip.Addr) error
 
 	Resolver Resolver       // nil: net.DefaultResolver
 	RootCAs  *x509.CertPool // nil: the system's roots
@@ -127,12 +140,15 @@ func Send(ctx context.Context, h Head, body []byte, o Options) (Response, error)
 	defer cancel()
 	conn, err := dial(ctx, o)
 	if err != nil {
-		if errors.Is(err, ErrRefused) {
+		if errors.Is(err, ErrRefused) || errors.Is(err, ErrLoop) {
 			return res, err
 		}
 		return res, classify(ctx, "dial", err)
 	}
 	defer conn.Close()
+	if o.OnConnect != nil {
+		o.OnConnect(conn.LocalAddr())
+	}
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 	if dl, ok := ctx.Deadline(); ok {
@@ -213,6 +229,12 @@ func compose(h Head, body []byte, o Options, res *Response) ([]byte, error) {
 		lines = append(lines, wire.Header{Name: "Content-Length", Value: strconv.Itoa(len(body))})
 		res.Notes = append(res.Notes, "Content-Length added: the request had no framing for its body")
 	}
+	if chunked && length {
+		// Both framings at once is an ambiguous message (a request
+		// smuggling shape): the body goes chunked, so its length is left out.
+		lines = slices.DeleteFunc(lines, func(hd wire.Header) bool { return strings.EqualFold(hd.Name, "Content-Length") })
+		res.Notes = append(res.Notes, "Content-Length left out: the body is sent chunked")
+	}
 	if chunked {
 		res.Notes = append(res.Notes, "the chunked body is sent as one chunk, without chunk extensions or trailers")
 	}
@@ -290,6 +312,14 @@ func dial(ctx context.Context, o Options) (net.Conn, error) {
 				first = err
 			}
 			continue
+		}
+		if o.Gate != nil {
+			if err := o.Gate(ctx, a); err != nil {
+				if first == nil {
+					first = err
+				}
+				continue
+			}
 		}
 		c, err := d.DialContext(ctx, "tcp", netip.AddrPortFrom(a.WithZone(""), uint16(port)).String())
 		if err == nil {
